@@ -254,23 +254,21 @@ function Scanner() {
     if (!camera.current || saving) return;
     setSaving(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    // Snapshot the best tracked clover BEFORE takePhoto() and pause live inference immediately so a slight
-    // finger jiggle during shutter lag cannot erase the track or race with the shared TFLite interpreter.
-    const candidates = [...tracking.stableTracks, ...tracking.candidateTracks, ...tracker.current.tracks];
-    const best = frame.width
-      ? candidates.sort((a, b) => Number(b.isStable) - Number(a.isStable) || b.streak - a.streak || b.confidence - a.confidence)[0]
-      : undefined;
-    const live = best && {
-      x: best.x / frame.width,
-      y: best.y / frame.height,
-      width: best.width / frame.width,
-      height: best.height / frame.height,
-    };
-    paused.value = true;
     try {
       // The torch already lights the scene; a capture flash would fight it.
       const photo = await camera.current.takePhoto({ flash: 'off', enableShutterSound: false });
+      // The strongest locked clover, as fractions of the upright frame (the photo shares its 4:3).
+      const best = frame.width ? [...tracking.stableTracks].sort((a, b) => b.confidence - a.confidence)[0] : undefined;
+      const live = best && {
+        x: best.x / frame.width,
+        y: best.y / frame.height,
+        width: best.width / frame.width,
+        height: best.height / frame.height,
+      };
       // The saved photo decides: a lock it doesn't confirm was a passing false hit, and its own box sits on the clover.
+      // Loading the photo takes far longer than one live inference, so a frame already running finishes first.
+      paused.value = true;
+      // A check that fails confirms nothing: it lands in the catch below (save error), never saving the unchecked lock.
       const box = await findInPhoto(photo.path, live);
       // Only a confirmed four-leaf clover becomes a find; anything else is dropped unsaved.
       if (!box) {

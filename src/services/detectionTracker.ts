@@ -9,8 +9,6 @@ export type CloverDetectionBox = {
 
 export type DetectionTrackerConfig = {
   requiredStreak: number;
-  /** Recent frame window size over which `requiredStreak` hits must occur (defaults to requiredStreak + 2). */
-  confirmWindow?: number;
   /** Smoothed confidence a track needs before it counts as found (candidates show below it). */
   minLockConfidence: number;
   maxMissedFrames: number;
@@ -19,19 +17,9 @@ export type DetectionTrackerConfig = {
   maxTracks: number;
 };
 
-export type DetectionTrackerStepOptions = {
-  /** Camera-motion shift (upright frame px) since the previous frame, applied to existing tracks before matching. */
-  shift?: { dx: number; dy: number };
-  /** When true (e.g. rapid panning / motion blur), keep tracking but do not confirm a new lock. */
-  holdLock?: boolean;
-};
-
 export type DetectionTrack = CloverDetectionBox & {
   id: string;
-  /** Number of hits inside the recent confirmation window. */
   streak: number;
-  /** Recent per-frame confidences (null = missed frame), capped at confirmWindow entries. */
-  recentScores: (number | null)[];
   missedFrames: number;
   isStable: boolean;
 };
@@ -134,29 +122,14 @@ function sortStateTracks(left: DetectionTrack, right: DetectionTrack) {
   return sortActiveTracks(left, right);
 }
 
-function pushRecent(recent: readonly (number | null)[], value: number | null, windowSize: number): (number | null)[] {
-  const next = [...recent, value];
-  return next.length > windowSize ? next.slice(next.length - windowSize) : next;
-}
-
 export function advanceDetectionTracker(
   state: DetectionTrackerState,
   detections: CloverDetectionBox[],
   config: DetectionTrackerConfig,
-  options?: DetectionTrackerStepOptions,
 ): DetectionTrackerSnapshot {
-  const windowSize = Math.max(config.requiredStreak, config.confirmWindow ?? config.requiredStreak + 2);
-  const dx = options?.shift?.dx ?? 0;
-  const dy = options?.shift?.dy ?? 0;
-  const holdLock = options?.holdLock ?? false;
-
-  const predictedTracks = state.tracks.map((track) =>
-    dx === 0 && dy === 0 ? track : { ...track, x: track.x + dx, y: track.y + dy },
-  );
-
   const pairCandidates: PairCandidate[] = [];
 
-  predictedTracks.forEach((track, trackIndex) => {
+  state.tracks.forEach((track, trackIndex) => {
     detections.forEach((detection, detectionIndex) => {
       const score = computeIou(track, detection);
 
@@ -187,15 +160,12 @@ export function advanceDetectionTracker(
 
   const nextTracks: DetectionTrack[] = [];
 
-  predictedTracks.forEach((track, trackIndex) => {
+  state.tracks.forEach((track, trackIndex) => {
     const match = matches.get(trackIndex);
 
     if (match) {
-      // A 1-frame flicker pauses the streak; a long gap (>= 2 misses at maxMissedFrames >= 2) holds the streak
-      // without advancing so sparse 3-miss false hits cannot accumulate into a lock.
-      const longGap = config.maxMissedFrames >= 2 && track.missedFrames >= Math.max(2, config.maxMissedFrames);
-      const streak = longGap ? track.streak : track.streak + 1;
-      const recentScores = pushRecent(track.recentScores, match.confidence, windowSize);
+      // A frame or two lost to flicker (screen moiré, a leaf in motion) pauses the streak instead of restarting it.
+      const streak = track.streak + 1;
       const confidence = blend(track.confidence, match.confidence, config.smoothingFactor);
 
       nextTracks.push({
@@ -206,9 +176,8 @@ export function advanceDetectionTracker(
         height: blend(track.height, match.height, config.smoothingFactor),
         confidence,
         streak,
-        recentScores,
         missedFrames: 0,
-        isStable: !holdLock && streak >= config.requiredStreak && confidence >= config.minLockConfidence,
+        isStable: streak >= config.requiredStreak && confidence >= config.minLockConfidence,
       });
 
       return;
@@ -217,10 +186,8 @@ export function advanceDetectionTracker(
     const missedFrames = track.missedFrames + 1;
 
     if (missedFrames <= config.maxMissedFrames) {
-      const recentScores = pushRecent(track.recentScores, null, windowSize);
       nextTracks.push({
         ...track,
-        recentScores,
         missedFrames,
         isStable: false,
       });
@@ -234,14 +201,12 @@ export function advanceDetectionTracker(
       return;
     }
 
-    const recentScores: (number | null)[] = [detection.confidence];
     nextTracks.push({
       ...detection,
       id: `track-${nextTrackId}`,
       streak: 1,
-      recentScores,
       missedFrames: 0,
-      isStable: !holdLock && config.requiredStreak <= 1 && detection.confidence >= config.minLockConfidence,
+      isStable: config.requiredStreak <= 1 && detection.confidence >= config.minLockConfidence,
     });
 
     nextTrackId += 1;

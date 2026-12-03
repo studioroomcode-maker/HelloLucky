@@ -15,18 +15,17 @@ export const DETECTOR = {
     numClasses: 2,
     inputSize: INPUT_SIZE,
     coordsAreNormalized: true,
-    // 0.25 measured best with the 960 model; the tracker's sliding window filters one-off false hits.
+    // 0.25 measured best with the 960 model; the tracker's 3-frame streak filters one-off false hits.
     minConfidence: 0.25,
     iouThreshold: 0.45,
     maxBoxes: 5,
     keepClassIndex: 0,
-    // Mild margin so only nearly tied four_leaf/three_leaf anchors are dropped.
-    minClassMargin: 0.05,
   } satisfies YoloDecodeConfig,
   tracker: {
-    // 4 frames ≈ 0.7 s at 6/s: tolerates brief flicker while blocking sparse 3-miss false hits.
+    // 4 frames ≈ 0.7 s at 6/s: a bit quicker than before, still filters one-off false hits.
     requiredStreak: 4,
-    // training/eval_threshold.py (YOLOX-Tiny, 2026-10-17): 0.35 → 2.3% false alarms on 300 no-luck photos, 83% of four-leafs found.
+    // training/eval_threshold.py (YOLOX-Tiny, 2026-10-17): 0.35 → 2.3% false alarms on 300 no-luck photos, 83% of four-leafs found;
+    // the 3-frame streak cuts live false alarms further. Wide-scan candidates use the same bar.
     minLockConfidence: 0.35,
     maxMissedFrames: 3,
     iouThreshold: 0.2,
@@ -34,20 +33,6 @@ export const DETECTOR = {
     smoothingFactor: 0.7,
     maxTracks: 5,
   } satisfies DetectionTrackerConfig,
-  // Rotation rescue angles for post-capture close-up inspection when the upright 0° view misses or is borderline.
-  tta: {
-    angles: [0, 90, 180] as const,
-    minVotes: 2,
-    iouThreshold: 0.35,
-  },
-  // Stage-2 crop classifier (MobileNetV3-Small, 224×224): vetoes clear three-leaf lookalikes (< minProbability)
-  // and rescues borderline (0.25–0.35) detector hits when >= rescueProbability.
-  verifier: {
-    inputSize: 224,
-    cropPad: 1.5,
-    minProbability: 0.2,
-    rescueProbability: 0.42,
-  },
   // The live "maybe" hint (? box + status): single-frame hits flickered it on and off over grass while walking,
   // so a candidate shows only once it has held for ~0.5 s with some confidence.
   hint: { minStreak: 3, minConfidence: 0.3 },
