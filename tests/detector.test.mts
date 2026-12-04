@@ -120,6 +120,25 @@ test('tracker locks after the required streak and drops stale tracks', () => {
   assert.equal(snap.candidateTracks.length, 1);
 });
 
+test('tracker does not lock on sparse hits separated by full maxMissedFrames gaps', () => {
+  const config = {
+    requiredStreak: 4,
+    minLockConfidence: 0.35,
+    maxMissedFrames: 3,
+    iouThreshold: 0.2,
+    smoothingFactor: 0.7,
+    maxTracks: 5,
+  };
+  const det = { x: 200, y: 200, width: 50, height: 50, confidence: 0.38 };
+  let state = createDetectionTrackerState();
+  let snap;
+  for (const frame of [[det], [], [], [], [det], [], [], [], [det], [], [], [], [det]]) {
+    snap = advanceDetectionTracker(state, frame, config);
+    state = snap.state;
+  }
+  assert.equal(snap!.stableTracks.length, 0, 'sparse 3-miss hits must not accumulate into a lock');
+});
+
 test('every language has the same fortunes, pot stages and badges', async () => {
   const files = ['ko', 'en', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'de', 'pt', 'it', 'ru', 'id', 'vi', 'th'];
   for (const file of files) {

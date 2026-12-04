@@ -164,8 +164,10 @@ export function advanceDetectionTracker(
     const match = matches.get(trackIndex);
 
     if (match) {
-      // A frame or two lost to flicker (screen moiré, a leaf in motion) pauses the streak instead of restarting it.
-      const streak = track.streak + 1;
+      // 1-2 missed frames pause the streak; a full maxMissedFrames gap (>= 2) holds it without advancing
+      // so sparse intermittent false hits cannot accumulate into a lock.
+      const streak =
+        config.maxMissedFrames >= 2 && track.missedFrames >= config.maxMissedFrames ? track.streak : track.streak + 1;
       const confidence = blend(track.confidence, match.confidence, config.smoothingFactor);
 
       nextTracks.push({

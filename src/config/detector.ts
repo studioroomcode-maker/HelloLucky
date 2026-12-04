@@ -36,4 +36,11 @@ export const DETECTOR = {
   // The live "maybe" hint (? box + status): single-frame hits flickered it on and off over grass while walking,
   // so a candidate shows only once it has held for ~0.5 s with some confidence.
   hint: { minStreak: 3, minConfidence: 0.3 },
+  // Stage-2 crop classifier (MobileNetV3-Small, 224×224, CPU ~4 ms): pure false-alarm veto on shutter & wide-scan.
+  // Measured on unseen merged/test (37/39 = 94.9% recall preserved, FP -20%), valid (FP -45%), holdout 300 (FA 2.33% → 0.33%).
+  verifier: {
+    inputSize: 224,
+    cropPad: 1.5,
+    minProbability: 0.25,
+  },
 } as const;
