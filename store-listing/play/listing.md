@@ -99,13 +99,15 @@ AI model trained in part on "4 Leaf Clover Detect" by test-ara07 and "Hunting fo
 ## 5. 버전 출시 노트 (500자)
 **ko**
 ```
-🍀 1.0.10 업데이트
-· 네잎클로버 인식 안정성을 개선하고 세잎 오탐을 줄였어요
-· 실시간 스캔과 촬영 확인이 더 안정적으로 동작해요
+🍀 1.0.11 업데이트
+· 스캔 중 가장 잘 보인 장면을 다시 확인해 네잎클로버를 더 정확히 찾아요
+· 넓게 찍은 사진을 원본 해상도로 더 자세히 찾아볼 수 있어요
+· 인식 안정성을 개선했어요
 ```
 **en**
 ```
-🍀 What's new in 1.0.10
-· Improved four-leaf clover detection stability and reduced three-leaf false alarms
-· More reliable live scanning and shutter photo confirmation
+🍀 What's new in 1.0.11
+· Live scan now rechecks the clearest view for more accurate four-leaf clover detection
+· Wide photos can be searched again in more detail at full resolution
+· Detection stability improvements
 ```

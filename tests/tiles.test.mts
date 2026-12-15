@@ -1,7 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { mergeBoxes, nearLive, tilePlan } from '../src/services/detector/tiles.ts';
+import { appendDistinct, mergeBoxes, nearLive, tilePlan } from '../src/services/detector/tiles.ts';
+
+test('detail keeps the original selection even with a smaller duplicate or no new match', () => {
+  const kept = { x: 0.5, y: 0.5, width: 0.1, height: 0.1, confidence: 0.6 };
+  const closer = { ...kept, width: 0.06, height: 0.06, confidence: 0.95 };
+  const other = { ...kept, x: 0.62 };
+  assert.deepEqual(appendDistinct([kept], []), [kept]);
+  assert.deepEqual(appendDistinct([kept], [other, closer]), [kept, other]);
+});
 
 test('tiles cover the whole image with overlap and stay inside it', () => {
   for (const [w, h] of [[2016, 2688], [1512, 2016], [960, 960], [3024, 4032]]) {

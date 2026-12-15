@@ -126,6 +126,8 @@ export function advanceDetectionTracker(
   state: DetectionTrackerState,
   detections: CloverDetectionBox[],
   config: DetectionTrackerConfig,
+  // Optional raw box → track correspondence for picking an exact video frame.
+  detectionIds?: string[],
 ): DetectionTrackerSnapshot {
   const pairCandidates: PairCandidate[] = [];
 
@@ -156,6 +158,7 @@ export function advanceDetectionTracker(
     usedTrackIndexes.add(trackIndex);
     usedDetectionIndexes.add(detectionIndex);
     matches.set(trackIndex, detections[detectionIndex]);
+    if (detectionIds) detectionIds[detectionIndex] = state.tracks[trackIndex].id;
   });
 
   const nextTracks: DetectionTrack[] = [];
@@ -203,6 +206,7 @@ export function advanceDetectionTracker(
       return;
     }
 
+    if (detectionIds) detectionIds[detectionIndex] = `track-${nextTrackId}`;
     nextTracks.push({
       ...detection,
       id: `track-${nextTrackId}`,

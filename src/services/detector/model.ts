@@ -1,6 +1,9 @@
 import { Platform } from 'react-native';
 import { Asset } from 'expo-asset';
+import { documentDirectory } from 'expo-file-system/legacy';
 import { loadTensorflowModel, type TensorflowModel } from 'react-native-fast-tflite';
+import independentAsset from './independentAsset';
+import rankedDetectorAsset from './rankedDetectorAsset';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- Metro bundles .tflite assets via require
 const MODEL = require('../../../assets/model/clover.tflite');
@@ -9,6 +12,51 @@ const VERIFIER = require('../../../assets/model/clover_verifier.tflite');
 
 let sharedDetector: Promise<TensorflowModel> | undefined;
 let sharedVerifier: Promise<TensorflowModel> | undefined;
+let fieldVerifier: Promise<TensorflowModel> | undefined;
+let independentVerifier: Promise<TensorflowModel> | undefined;
+let rankedDetector: Promise<TensorflowModel> | undefined;
+
+export function rankedTrialEnabled() {
+  return __DEV__ && typeof rankedDetectorAsset === 'number' && typeof independentAsset === 'number';
+}
+
+export function loadRankedDetector(): Promise<TensorflowModel> {
+  if (!__DEV__ || typeof rankedDetectorAsset !== 'number') throw new Error('Ranked detector unavailable');
+  rankedDetector ??= loadAsset(rankedDetectorAsset, 'ranked detector', false).catch((error) => {
+    rankedDetector = undefined;
+    throw error;
+  });
+  return rankedDetector;
+}
+
+export function independentTrialEnabled() {
+  return __DEV__ && typeof independentAsset === 'number' && typeof rankedDetectorAsset !== 'number';
+}
+
+export function loadIndependentVerifier(): Promise<TensorflowModel> {
+  if (!__DEV__ || typeof independentAsset !== 'number') throw new Error('Independent trial unavailable');
+  independentVerifier ??= loadAsset(independentAsset, 'independent verifier', false).catch((error) => {
+    independentVerifier = undefined;
+    throw error;
+  });
+  return independentVerifier;
+}
+
+// The experimental weights live only in the development app's private files.
+// No asset import, remote fetch or change to either bundled model.
+export function fieldTrialEnabled() {
+  return __DEV__ && process.env.EXPO_PUBLIC_CLOVER_FIELD === '1';
+}
+
+export function loadFieldVerifier(): Promise<TensorflowModel> {
+  if (!fieldTrialEnabled() || !documentDirectory) throw new Error('Field trial unavailable');
+  const url = documentDirectory + 'clover-field-b6d906c0.tflite';
+  fieldVerifier ??= loadTensorflowModel({ url }, []).catch((error) => {
+    fieldVerifier = undefined;
+    throw error;
+  });
+  return fieldVerifier;
+}
 
 /** One detector instance for the live scanner and the wide scan (the model is ~10 MB in memory). */
 export function loadDetector(): Promise<TensorflowModel> {

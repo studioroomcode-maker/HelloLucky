@@ -43,12 +43,26 @@ export function toModelInput(raw: Raw, size: number): Float32Array {
   return out;
 }
 
-function iou(a: CloverDetectionBox, b: CloverDetectionBox) {
+export function iou(a: FractionBox, b: FractionBox) {
   const w = Math.min(a.x + a.width / 2, b.x + b.width / 2) - Math.max(a.x - a.width / 2, b.x - b.width / 2);
   const h = Math.min(a.y + a.height / 2, b.y + b.height / 2) - Math.max(a.y - a.height / 2, b.y - b.height / 2);
   if (w <= 0 || h <= 0) return 0;
   const inter = w * h;
   return inter / (a.width * a.height + b.width * b.height - inter);
+}
+
+/** A closer view can shrink the box enough to defeat IoU alone. Used only
+ * when merging across scales, never to suppress adjacent original detections. */
+export function samePlant(a: FractionBox, b: FractionBox) {
+  return iou(a, b) > 0.4 || (
+    Math.abs(a.x - b.x) <= 0.25 * Math.max(a.width, b.width) &&
+    Math.abs(a.y - b.y) <= 0.25 * Math.max(a.height, b.height)
+  );
+}
+
+/** The user's previous choice remains at the same index after a manual retry. */
+export function appendDistinct<T extends FractionBox>(original: T[], retry: T[]) {
+  return [...original, ...retry.filter((b) => !original.some((prev) => samePlant(prev, b)))];
 }
 
 /** Greedy NMS across tiles: the same clover seen by two overlapping tiles becomes one box. */

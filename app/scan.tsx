@@ -14,6 +14,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
+import * as FileSystem from 'expo-file-system/legacy';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, useCameraDevice, useCameraFormat, useCameraPermission } from 'react-native-vision-camera';
@@ -22,18 +23,18 @@ import { Gyroscope } from 'expo-sensors';
 import { useSharedValue } from 'react-native-reanimated';
 
 import { CameraColors, FONT } from '@/constants/theme';
-import { DETECTOR } from '@/src/config/detector';
+import { pairExperiment } from '@/src/config/experiments';
 import { t } from '@/src/i18n';
-import {
-  advanceDetectionTracker,
-  createDetectionTrackerState,
-  createEmptyDetectionTrackerSnapshot,
-  type DetectionTrackerSnapshot,
-} from '@/src/services/detectionTracker';
+import { VIEW_DURATION_MS, ViewSequence, type ViewAnchor } from '@/src/services/detector/bestView';
 import { focalLength, integrate, motionAt, type MotionSample } from '@/src/services/detector/cameraMotion';
+import { advanceDetectionAlerts, initialDetectionAlertState } from '@/src/services/detector/detectionAlerts';
 import { projectToView } from '@/src/services/detector/frameMapping';
-import { useCloverFrameProcessor, type FrameDetections } from '@/src/services/detector/useCloverFrameProcessor';
-import { findInPhoto } from '@/src/services/detector/wideScan';
+import { takePhotoPair } from '@/src/services/detector/pairCapture';
+import { advanceLiveDetectionTracker, createEmptyLiveDetectionSnapshot } from '@/src/services/detector/liveDetections';
+import { confirmShutter } from '@/src/services/detector/shutter';
+import { useCloverFrameProcessor, type FrameDetections, type PreviewImage } from '@/src/services/detector/useCloverFrameProcessor';
+import { findInPhoto, recheckVideoFrame } from '@/src/services/detector/wideScan';
+import { VerificationError } from '@/src/services/detector/verification';
 import { saveCapture } from '@/src/services/capture';
 import { PrimaryButton } from '@/src/ui/PrimaryButton';
 import { LuckBurst } from '@/src/ui/LuckBurst';
@@ -41,6 +42,11 @@ import { TrackBox } from '@/src/ui/TrackBox';
 
 // The OS takes the camera away when the app is hidden or another app grabs it; just reopen it.
 const TRANSIENT_CAMERA_ERRORS = new Set(['system/camera-is-restricted', 'device/camera-already-in-use', 'system/max-cameras-in-use']);
+
+function discardExposure(path: string) {
+  const uri = path.startsWith('file://') ? path : `file://${path}`;
+  void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+}
 
 function useAppActive() {
   const [active, setActive] = useState(AppState.currentState === 'active');
@@ -133,8 +139,8 @@ function Scanner() {
     { videoResolution: { width: 1920, height: 1440 } },
   ]);
   const camera = useRef<Camera>(null);
-  const tracker = useRef(createDetectionTrackerState());
-  const wasLocked = useRef(false);
+  const tracker = useRef(createEmptyLiveDetectionSnapshot().state);
+  const detectionAlerts = useRef(initialDetectionAlertState);
   const [burst, setBurst] = useState(0);
 
   const [torch, setTorch] = useState(false);
@@ -144,9 +150,16 @@ function Scanner() {
   const [cameraError, setCameraError] = useState('');
   const [zoom, setZoom] = useState(1);
   const [saving, setSaving] = useState(false);
+  const [pairing, setPairing] = useState(false);
+  const cameraJob = useRef<AbortController | null>(null);
+  const sequence = useRef<ViewSequence<PreviewImage> | null>(null);
+  const latest = useRef<ViewAnchor | undefined>(undefined);
+  const focused = useRef(false);
+  const [shutterStatus, setShutterStatus] = useState('');
+  const exposures = useRef<string[]>([]);
   const [view, setView] = useState({ width: 0, height: 0 });
   const [frame, setFrame] = useState({ width: 0, height: 0 });
-  const [tracking, setTracking] = useState<DetectionTrackerSnapshot>(createEmptyDetectionTrackerSnapshot);
+  const [tracking, setTracking] = useState(createEmptyLiveDetectionSnapshot);
 
   // Gyro follow: boxes ride along with the scene between detector frames (see cameraMotion.ts).
   const motion = useSharedValue({ x: 0, y: 0 });
@@ -155,21 +168,60 @@ function Scanner() {
   const [anchor, setAnchor] = useState({ x: 0, y: 0 });
 
   const onDetections = useCallback((result: FrameDetections) => {
-    const next = advanceDetectionTracker(tracker.current, result.boxes, DETECTOR.tracker);
+    const ids: string[] = [];
+    const next = advanceLiveDetectionTracker(tracker.current, result.boxes, result.extraBoxes, ids);
     tracker.current = next.state;
-    const locked = next.stableTracks.length > 0;
-    if (locked && !wasLocked.current) {
+    const { at, rotation, imageWidth: width, imageHeight: height, details, image } = result;
+    const target = next.primary.stableTracks[0] ?? next.primary.candidateTracks.find((track) => next.shown.includes(track))
+      ?? (next.primary.tracks.length === 1 ? next.primary.tracks[0] : undefined);
+    const index = target ? ids.indexOf(target.id) : -1;
+    const detail = details[index];
+    latest.current = target && detail
+      ? { id: target.id, box: result.boxes[index], detail, at, rotation, width, height }
+      : undefined;
+    if (image) {
+      sequence.current?.observe({ id: result.id, at, rotation, details, image }, result.boxes, ids, next.primary.tracks, width, height);
+    }
+    const alert = advanceDetectionAlerts(detectionAlerts.current, next.primary);
+    detectionAlerts.current = alert.state;
+    if (alert.shouldAlert) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setBurst((n) => n + 1);
     }
-    wasLocked.current = locked;
     setFrame({ width: result.imageWidth, height: result.imageHeight });
     // The boxes describe a frame captured ~100 ms ago (inference + pipeline); pin them to the motion at that moment.
     setAnchor(motionAt(history.current, Date.now() - 100));
     setTracking(next);
   }, []);
 
-  const { frameProcessor, modelState, paused } = useCloverFrameProcessor(onDetections);
+  const { frameProcessor, modelState, paused, watchFrom, stillBusy, waitForLastFrame } = useCloverFrameProcessor(onDetections);
+
+  // Keep the temporary exposures while the comparison screen is using them.
+  useEffect(() => {
+    if (isFocused && exposures.current.length) {
+      exposures.current.splice(0).forEach(discardExposure);
+      paused.value = false;
+    }
+  }, [isFocused, paused]);
+  useEffect(() => {
+    const files = exposures.current;
+    return () => files.splice(0).forEach(discardExposure);
+  }, []);
+  useEffect(() => {
+    focused.current = isFocused;
+    return () => { focused.current = false; };
+  }, [isFocused]);
+  useEffect(() => {
+    if (!isFocused || !appActive) return;
+    const job = new AbortController();
+    cameraJob.current = job;
+    return () => {
+      job.abort();
+      watchFrom.value = 0;
+      sequence.current = null;
+      latest.current = undefined;
+    };
+  }, [isFocused, appActive, cameraKey, watchFrom]);
 
   const zoomPresets = useMemo(() => {
     if (!device) return [];
@@ -198,10 +250,8 @@ function Scanner() {
     return () => sub.remove();
   }, [isFocused, appActive, motion]);
 
-  const locked = tracking.stableTracks.length > 0;
-  const shown = tracking.tracks.filter(
-    (track) => track.isStable || (track.streak >= DETECTOR.hint.minStreak && track.confidence >= DETECTOR.hint.minConfidence),
-  );
+  const { primary, shown } = tracking;
+  const locked = primary.stableTracks.length > 0;
   const status = cameraError
     ? `${t.cameraError}: ${cameraError}`
     : modelState === 'loading'
@@ -218,6 +268,8 @@ function Scanner() {
     frame.width && view.width
       ? shown.map((track) => ({
           track,
+          // Supplemental tracks are hints. Only primary locks drive the shutter.
+          confirmed: primary.stableTracks.includes(track),
           rect: (({ left, top, width, height }) => ({ left: left - anchor.x, top: top - anchor.y, width, height }))(
             projectToView(track, frame.width, frame.height, view.width, view.height),
           ),
@@ -230,13 +282,46 @@ function Scanner() {
   };
 
   const onTapToFocus = (event: GestureResponderEvent) => {
-    if (!device?.supportsFocus) return;
+    if (!device?.supportsFocus || saving) return;
     camera.current?.focus({ x: event.nativeEvent.locationX, y: event.nativeEvent.locationY }).catch(() => {});
+  };
+
+  const compare = async () => {
+    const cam = camera.current;
+    const signal = cameraJob.current?.signal;
+    if (!cam || !signal || signal.aborted || saving || stillBusy.value) return;
+    setSaving(true);
+    setPairing(true);
+    paused.value = true;
+    try {
+      const pair = await takePhotoPair(
+        () => cam.takePhoto({ flash: 'off', enableShutterSound: false }),
+        signal,
+        discardExposure,
+      );
+      if (!pair) return;
+      exposures.current.push(pair.path);
+      if (pair.other) exposures.current.push(pair.other);
+      if (signal.aborted) {
+        exposures.current.splice(0).forEach(discardExposure);
+        return;
+      }
+      router.push({ pathname: '/wide', params: { path: pair.path, compare: '1', other: pair.other ?? '' } });
+    } catch (error) {
+      exposures.current.splice(0).forEach(discardExposure);
+      if (!signal.aborted) Alert.alert(t.cameraError);
+      console.warn('scan: camera pair unavailable', error);
+    } finally {
+      // Keep the shared detector idle during the navigation transition.
+      if (!exposures.current.length) paused.value = false;
+      setPairing(false);
+      setSaving(false);
+    }
   };
 
   // Wide scan: one full-resolution photo, analyzed tile by tile on the next screen.
   const wideCapture = async () => {
-    if (!camera.current || saving) return;
+    if (!camera.current || saving || stillBusy.value) return;
     setSaving(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     try {
@@ -251,39 +336,83 @@ function Scanner() {
   };
 
   const capture = async () => {
-    if (!camera.current || saving) return;
+    const signal = cameraJob.current?.signal;
+    if (!camera.current || !signal || signal.aborted || saving || stillBusy.value) return;
     setSaving(true);
+    setShutterStatus(t.saving);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    let original: string | undefined;
+    let leaving = false;
+    let ownsDetector = false;
     try {
-      // The torch already lights the scene; a capture flash would fight it.
-      const photo = await camera.current.takePhoto({ flash: 'off', enableShutterSound: false });
-      // The strongest locked clover, as fractions of the upright frame (the photo shares its 4:3).
-      const best = frame.width ? [...tracking.stableTracks].sort((a, b) => b.confidence - a.confidence)[0] : undefined;
+      const reference = latest.current;
+      const best = frame.width ? primary.stableTracks[0] : undefined;
+      // Expose immediately, before asking the user to change the angle.
+      original = (await camera.current.takePhoto({ flash: 'off', enableShutterSound: false })).path;
+      if (signal.aborted) return;
       const live = best && {
         x: best.x / frame.width,
         y: best.y / frame.height,
         width: best.width / frame.width,
         height: best.height / frame.height,
       };
-      // The saved photo decides: a lock it doesn't confirm was a passing false hit, and its own box sits on the clover.
-      // Loading the photo takes far longer than one live inference, so a frame already running finishes first.
+      if (modelState === 'ready' && reference && (!best || best.id === reference.id) && Date.now() - reference.at <= 600) {
+        const start = Date.now();
+        sequence.current = new ViewSequence(start, reference);
+        setShutterStatus(t.scanTracking);
+        watchFrom.value = start;
+        await new Promise<void>((resolve) => setTimeout(resolve, VIEW_DURATION_MS));
+        if (signal.aborted) return;
+      }
+      // Let an in-flight live inference finish before the stills use its interpreter.
+      if (stillBusy.value) throw new VerificationError();
+      stillBusy.value = true;
+      ownsDetector = true;
       paused.value = true;
-      // A check that fails confirms nothing: it lands in the catch below (save error), never saving the unchecked lock.
-      const box = await findInPhoto(photo.path, live);
-      // Only a confirmed four-leaf clover becomes a find; anything else is dropped unsaved.
-      if (!box) {
+      setShutterStatus(t.saving);
+      const drained = await waitForLastFrame(signal);
+      watchFrom.value = 0;
+      const selected = drained ? sequence.current?.finish() : undefined;
+      sequence.current = null;
+      const id = await confirmShutter({
+        signal, original, live, selected,
+        checkPhoto: findInPhoto,
+        exportView: async ({ image, rotation }) => {
+          setShutterStatus(t.scanRechecking);
+          const raw = image.unbox();
+          const upright = rotation ? await raw.rotateAsync(rotation, false) : raw;
+          return upright.saveToTemporaryFileAsync('jpg', 95);
+        },
+        recheck: recheckVideoFrame,
+        save: (...args) => {
+          // The remaining work is file I/O and possibly a location permission prompt.
+          stillBusy.value = false;
+          ownsDetector = false;
+          return saveCapture(...args);
+        },
+        discard: discardExposure,
+      });
+      // An iOS permission sheet can make the app inactive while a confirmed find is saved.
+      if (!focused.current || (signal.aborted && !id)) return;
+      if (!id) {
         Alert.alert(t.wideNone);
-        paused.value = false;
-        setSaving(false);
         return;
       }
-      const id = await saveCapture(photo.path, true, box);
       router.replace({ pathname: '/find/[id]', params: { id, fresh: '1' } });
+      leaving = true;
     } catch (error) {
       console.warn('scan: capture failed', error);
-      Alert.alert(t.saveError);
-      paused.value = false;
-      setSaving(false);
+      if (!signal.aborted) Alert.alert(error instanceof VerificationError ? t.wideError : t.saveError);
+    } finally {
+      if (ownsDetector) stillBusy.value = false;
+      if (original) discardExposure(original);
+      watchFrom.value = 0;
+      sequence.current = null;
+      if (!leaving) {
+        paused.value = false;
+        setShutterStatus('');
+        setSaving(false);
+      }
     }
   };
 
@@ -339,13 +468,13 @@ function Scanner() {
         <Pressable style={StyleSheet.absoluteFill} onPress={onTapToFocus} accessible={false} />
 
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          {overlay.map(({ track, rect }) => (
+          {overlay.map(({ track, rect, confirmed }) => (
             <TrackBox
               key={track.id}
               rect={rect}
               motion={motion}
-              stable={track.isStable}
-              label={track.isStable ? `${Math.round(track.confidence * 100)}%` : '?'}
+              stable={confirmed}
+              label={confirmed ? `${Math.round(track.confidence * 100)}%` : '?'}
             />
           ))}
         </View>
@@ -356,11 +485,11 @@ function Scanner() {
         <CloseButton onPress={() => router.back()} />
         <View style={[styles.status, locked && styles.statusLocked]} accessibilityLiveRegion="polite">
           {modelState === 'loading' ? <ActivityIndicator size="small" color="#fff" /> : null}
-          <Text style={[styles.statusText, locked && styles.statusTextLocked]}>{status}</Text>
+          <Text style={[styles.statusText, locked && styles.statusTextLocked]}>{pairing ? t.pairMove : shutterStatus || status}</Text>
         </View>
         <Pressable
           onPress={() => setTorch((value) => !value)}
-          disabled={!device.hasTorch}
+          disabled={!device.hasTorch || saving}
           hitSlop={12}
           accessibilityRole="button"
           accessibilityLabel={torch ? t.torchOff : t.torchOn}
@@ -379,6 +508,7 @@ function Scanner() {
               return (
                 <Pressable
                   key={preset.label}
+                  disabled={saving}
                   onPress={() => setZoom(preset.value)}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
@@ -391,7 +521,23 @@ function Scanner() {
           </View>
         ) : null}
         <View style={styles.shutterRow}>
-          <View style={styles.side} />
+          {pairExperiment ? (
+            <Pressable
+              onPress={() => Alert.alert(t.pairButton + ' β', t.pairGuide, [
+                { text: t.cancel, style: 'cancel' },
+                { text: t.pairButton, onPress: () => void compare() },
+              ])}
+              disabled={saving || modelState !== 'ready'}
+              accessibilityRole="button"
+              accessibilityLabel={t.pairButton}
+              style={({ pressed }) => [styles.side, (pressed || saving || modelState !== 'ready') && styles.disabled]}
+            >
+              <View style={styles.wideIcon}>
+                <Ionicons name="images-outline" size={24} color="#fff" />
+              </View>
+              <Text style={styles.wideText} numberOfLines={2}>{t.pairButton}</Text>
+            </Pressable>
+          ) : <View style={styles.side} />}
           <Pressable
             onPress={capture}
             disabled={saving}
