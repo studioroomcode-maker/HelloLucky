@@ -5,18 +5,18 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FONT, usePalette } from '@/constants/theme';
 import { ARROW, CHEVRON_FORWARD, formatDate, t } from '@/src/i18n';
-import { letterMessage, myPlace, passportStamps, routeCities } from '@/src/letters';
-import { bumpCounters, useFinds } from '@/src/services/findsStore';
+import { letterMessage, passportStamps, routeCities } from '@/src/letters';
+import { useFinds } from '@/src/services/findsStore';
 import { letterClover, myJourneys, myLetters, sendLuckyLetter, type Journey, type KeptLetter } from '@/src/services/sharing';
 import { CardArt } from '@/src/ui/art';
 import { confirmRelay, confirmReport } from '@/src/ui/LetterPopup';
 import { CARDS } from '@/src/ui/LuckCard';
 import { LuckBurst } from '@/src/ui/LuckBurst';
 import { ScreenHeader } from '@/src/ui/ScreenHeader';
+import { TabBar, useTabBarHeight } from '@/src/ui/TabBar';
 
 type Tab = 'received' | 'journeys';
 
@@ -29,7 +29,7 @@ export default function Letters() {
   const params = useLocalSearchParams<{ tab?: Tab }>();
   const router = useRouter();
   const palette = usePalette();
-  const insets = useSafeAreaInsets();
+  const tabBar = useTabBarHeight();
   const finds = useFinds();
   // The received letter whose art last popped, and a counter that re-fires it.
   const [pop, setPop] = useState({ letter: '', n: 0 });
@@ -47,8 +47,7 @@ export default function Letters() {
           setLetters(l);
           setJourneys(j);
         })
-        .catch((error) => {
-          console.warn('letters: load failed', error);
+        .catch(() => {
           setFailed(true);
         });
     }, []),
@@ -57,8 +56,7 @@ export default function Letters() {
   const relay = async (item: KeptLetter) => {
     setRelaying(item.letter);
     try {
-      await sendLuckyLetter(item.message_key, item.card_key, myPlace(finds), item.letter);
-      bumpCounters({ sentLuck: 1, relayed: 1 }).catch(() => {});
+      await sendLuckyLetter(item.message_key, item.card_key, undefined, item.letter);
       setLetters((list) => list?.map((l) => (l.letter === item.letter ? { ...l, relayed: true } : l)));
       Alert.alert(t.relaySent);
     } catch (error) {
@@ -74,7 +72,7 @@ export default function Letters() {
 
   return (
     <View style={[styles.flex, { backgroundColor: palette.background }]}>
-      <ScreenHeader title={t.mailboxTitle} />
+      <ScreenHeader title={t.mailboxTitle} tab />
       <View style={[styles.segment, { backgroundColor: palette.surfaceAlt }]} accessibilityRole="tablist">
         {(
           [
@@ -102,7 +100,7 @@ export default function Letters() {
         <FlatList<KeptLetter | Journey>
           data={data}
           keyExtractor={(item) => ('letter' in item ? item.letter : item.chain)}
-          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.list, { paddingBottom: tabBar + 16 }]}
           ListHeaderComponent={
             tab === 'journeys' && journeys?.length ? (
               <Pressable
@@ -206,6 +204,7 @@ export default function Letters() {
           }}
         />
       )}
+      <TabBar tab="letters" />
     </View>
   );
 }

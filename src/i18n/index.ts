@@ -20,23 +20,31 @@ import { zhHant } from './zh-Hant';
 
 export type { Strings };
 
-const BY_LANGUAGE: Record<string, Strings> = { ar, de, en, es, fr, id, it, ja, ko, pt, ru, sw, th, vi };
+const BY_LANGUAGE = {
+  ar, de, en, es, fr, id, it, ja, ko, pt, ru, sw, th, vi, 'zh-Hans': zhHans, 'zh-Hant': zhHant,
+} satisfies Record<string, Strings>;
+
+export type Language = keyof typeof BY_LANGUAGE;
 
 const locale = getLocales()[0];
 
-function pickLanguage(): string {
+function isSupportedLanguage(code: string): code is Language {
+  return Object.prototype.hasOwnProperty.call(BY_LANGUAGE, code);
+}
+
+function pickLanguage(): Language {
   const code = locale?.languageCode ?? 'en';
   if (code === 'zh') {
     // Traditional script for Taiwan / Hong Kong / Macau or an explicit Hant tag, Simplified otherwise.
     const tag = locale?.languageTag ?? '';
     return /Hant|TW|HK|MO/i.test(tag) || /^(TW|HK|MO)$/.test(locale?.regionCode ?? '') ? 'zh-Hant' : 'zh-Hans';
   }
-  return code in BY_LANGUAGE ? code : 'en';
+  return isSupportedLanguage(code) ? code : 'en';
 }
 
 /** Active UI language code (also sent to the server so pushes arrive in a fitting language). */
 export const lang = pickLanguage();
-export const t: Strings = lang === 'zh-Hant' ? zhHant : lang === 'zh-Hans' ? zhHans : BY_LANGUAGE[lang];
+export const t: Strings = BY_LANGUAGE[lang];
 
 // The language most people read in each country, for showing a letter the way it arrived there. Countries not
 // listed read English.

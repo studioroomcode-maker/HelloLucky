@@ -1,3 +1,4 @@
+import { safety } from '@/src/i18n/safety';
 import { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
@@ -11,7 +12,7 @@ import { letterMessage, randomKey } from '@/src/letters';
 import { nickname } from '@/src/nicknames';
 import { useSettings } from '@/src/services/findsStore';
 import { notificationsGranted, enableLuckNotifications } from '@/src/services/notifications';
-import { myNickname, sendLuckyLetter, sharingAvailable, type Place } from '@/src/services/sharing';
+import { myNickname, sendLuckyLetter, sharingAvailable } from '@/src/services/sharing';
 import { EVERYDAY_CARDS, LuckCard } from '@/src/ui/LuckCard';
 import { SPECIAL_CARD, specialDay } from '@/src/warm';
 import { PrimaryButton } from '@/src/ui/PrimaryButton';
@@ -29,27 +30,22 @@ const pickCard = () => {
  */
 export function SendLuckSheet({
   photoUri,
-  cloverUri,
   fortune,
-  place,
   sent,
   visible,
   onClose,
   onSend,
-  onStrangerSent,
+  findId, generation,
 }: {
   photoUri: string;
-  /** The find's clover close-up, which travels with a stranger letter. */
-  cloverUri?: string;
   fortune: string;
-  place?: Place;
   /** A find sends its luck once, to a friend or to a stranger; then both buttons rest. */
   sent?: boolean;
   visible: boolean;
   onClose: () => void;
   onSend: (note: string) => Promise<void>;
-  /** Gets the new letter's id (its journey). */
-  onStrangerSent: (letter: string) => void;
+  findId:string;
+  generation:string;
 }) {
   const palette = usePalette();
   const insets = useSafeAreaInsets();
@@ -82,12 +78,12 @@ export function SendLuckSheet({
     if (sent || busy) return;
     setBusy(true);
     try {
-      onStrangerSent(await sendLuckyLetter(message, card, place, undefined, cloverUri));
+      await sendLuckyLetter(message,card,undefined,undefined,findId,generation);
       onClose();
       setMessage(randomKey(t, topic));
       setCard(pickCard());
       // Ask for push once the user has felt what a lucky letter is.
-      const ask = !(await notificationsGranted());
+      const ask = !(await notificationsGranted().catch(()=>true));
       Alert.alert(t.strangerSent, ask ? t.notifyAskBody : undefined, ask
         ? [
             { text: t.notifyNo, style: 'cancel' },
@@ -95,8 +91,8 @@ export function SendLuckSheet({
           ]
         : undefined);
     } catch (error) {
-      console.warn('send: lucky letter failed', error);
-      Alert.alert(/rate_limit/.test(String((error as Error)?.message)) ? t.strangerRateLimit : t.shareError);
+      const message=String((error as Error)?.message);
+      Alert.alert(message==='sent_pending'?safety.delivery:/rate_limit/.test(message)?t.strangerRateLimit:safety.sendUnknown);
     } finally {
       setBusy(false);
     }
@@ -175,7 +171,7 @@ export function SendLuckSheet({
               <LuckCard
                 card={card}
                 message={letterMessage(t, message)}
-                footer={place?.city ? t.fromCity(place.city) : t.fromSomewhere}
+                footer={t.fromSomewhere}
               />
               <Pressable
                 onPress={() => {
@@ -207,6 +203,7 @@ export function SendLuckSheet({
                 </Pressable>
               </View>
               <Text style={[styles.intro, { color: palette.muted }]}>{t.strangerIntro}</Text>
+              <Text style={{color:palette.text}}>{safety.letterNotice}</Text>
               <PrimaryButton
                 icon="balloon"
                 label={sent ? t.strangerSent : t.sendStranger}

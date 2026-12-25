@@ -17,6 +17,7 @@ import {
 } from './model';
 import { cloverSquare, iou, mergeBoxes, nearLive, photoWindow, samePlant, tilePlan, toModelInput, type FractionBox } from './tiles';
 import { decodeYolo } from './yoloDecode';
+import { checkScan, photoUri, type PhotoScope } from './scanLifecycle';
 import { readPairScore, VerificationError } from './verification';
 
 /** Photo is scaled to ~2/3 first: 4032×3024 → 12 tiles of 960, about 1–2 s on a recent phone. */
@@ -57,8 +58,9 @@ export async function loadUpright(path: string) {
  * Stage-2 crop classifier: inspects a tight 1.5× close-up around `box` at 0° and 180°
  * and checks the mean score. Loading lazily lets a failed model load retry on demand.
  */
-function readCropScore(image: UprightImage, box: FractionBox, load = loadVerifier, quarterTurn = false) {
+function readCropScore(image: UprightImage, box: FractionBox, load = loadVerifier, quarterTurn = false, signal?: AbortSignal) {
   return readPairScore(async () => {
+    checkScan(signal);
     const verifier = await load();
     const { inputSize, cropPad } = DETECTOR.verifier;
     const rect = cloverSquare(box, image.width, image.height, cropPad);
@@ -67,18 +69,24 @@ function readCropScore(image: UprightImage, box: FractionBox, load = loadVerifie
       inputSize,
     );
     const crop = quarterTurn ? await patch.rotateAsync(90) : patch;
-    const [out0] = await verifier.run([toModelInput(await crop.toRawPixelDataAsync(), inputSize).buffer as ArrayBuffer]);
+    const input0 = toModelInput(await crop.toRawPixelDataAsync(), inputSize);
+    checkScan(signal);
+    const [out0] = await verifier.run([input0.buffer as ArrayBuffer]);
+    checkScan(signal);
     const rotated = await crop.rotateAsync(180);
-    const [out180] = await verifier.run([toModelInput(await rotated.toRawPixelDataAsync(), inputSize).buffer as ArrayBuffer]);
+    const input180 = toModelInput(await rotated.toRawPixelDataAsync(), inputSize);
+    checkScan(signal);
+    const [out180] = await verifier.run([input180.buffer as ArrayBuffer]);
+    checkScan(signal);
     return [new Float32Array(out0)[0], new Float32Array(out180)[0]];
-  });
+  }, signal);
 }
 
-export async function verifyCrop(image: UprightImage, box: FractionBox, threshold: number = DETECTOR.verifier.minProbability): Promise<boolean> {
-  return (await readCropScore(image, box)) >= threshold;
+export async function verifyCrop(image: UprightImage, box: FractionBox, threshold: number = DETECTOR.verifier.minProbability, signal?: AbortSignal): Promise<boolean> {
+  return (await readCropScore(image, box, loadVerifier, false, signal)) >= threshold;
 }
 
-async function fieldAgrees(image: UprightImage, box: FractionBox) {
+async function fieldAgrees(image: UprightImage, box: FractionBox, signal?: AbortSignal) {
   const { inputSize, cropPad } = DETECTOR.verifier;
   const verifier = await loadFieldVerifier();
   const { left, top, side } = cloverSquare(box, image.width, image.height, cropPad);
@@ -86,7 +94,9 @@ async function fieldAgrees(image: UprightImage, box: FractionBox) {
   for (const angle of [0, 180, 90, 270] as const) {
     const view = angle === 0 ? crop : await crop.rotateAsync(angle);
     const input = toModelInput(await view.toRawPixelDataAsync(), inputSize);
+    checkScan(signal);
     const [output] = await verifier.run([input.buffer as ArrayBuffer]);
+    checkScan(signal);
     const values = new Float32Array(output);
     if (values.length !== 1 || !(values[0] >= 0.5 && values[0] <= 1)) return false;
   }
@@ -104,13 +114,14 @@ export async function findInPhoto(
   path: string,
   live?: FractionBox,
   observeRank?: (result: RankedObservation) => void,
+  signal?: AbortSignal,
 ): Promise<FractionBox | undefined> {
-  return inspectPhoto(path, live, false, observeRank);
+  return inspectPhoto(path, live, false, observeRank, signal);
 }
 
 /** A video recovery must redetect the exact tracked plant on the JPEG we will save. */
-export function recheckVideoFrame(path: string, target: FractionBox) {
-  return inspectPhoto(path, target, true);
+export function recheckVideoFrame(path: string, target: FractionBox, signal?: AbortSignal) {
+  return inspectPhoto(path, target, true, undefined, signal);
 }
 
 async function inspectPhoto(
@@ -118,13 +129,21 @@ async function inspectPhoto(
   live: FractionBox | undefined,
   recovery: boolean,
   observeRank?: (result: RankedObservation) => void,
+  signal?: AbortSignal,
 ): Promise<FractionBox | undefined> {
-  const [model, image] = await Promise.all([loadDetector(), loadUpright(path)]);
+  checkScan(signal);
+  const model = await loadDetector();
+  checkScan(signal);
+  const image = await loadUpright(path);
   const { width, height } = image;
   const size = DETECTOR.inputSize;
   const candidates = async ({ left, top, side }: { left: number; top: number; side: number }, detector = model) => {
+    checkScan(signal);
     const square = await (await image.cropAsync(left, top, left + side, top + side)).resizeAsync(size, size);
-    const [output] = await detector.run([toModelInput(await square.toRawPixelDataAsync(), size).buffer as ArrayBuffer]);
+    const input = toModelInput(await square.toRawPixelDataAsync(), size);
+    checkScan(signal);
+    const [output] = await detector.run([input.buffer as ArrayBuffer]);
+    checkScan(signal);
     const k = side / size;
     return decodeYolo(new Float32Array(output), DETECTOR.decode)
       .filter((b) => b.confidence >= DETECTOR.tracker.minLockConfidence)
@@ -154,10 +173,10 @@ async function inspectPhoto(
       let best = 0;
       const result: RankedObservation = { inspected: fresh.length, selected: 0 };
       for (const [index, candidate] of fresh.entries()) {
-        const score = await readCropScore(image, candidate.box, loadIndependentVerifier);
+        const score = await readCropScore(image, candidate.box, loadIndependentVerifier, false, signal);
         const rank = candidate.confidence * score;
         if (!result.agreement && candidate.confidence >= .75 && score >= .85
-          && (await readCropScore(image, candidate.box)) >= .75) {
+          && (await readCropScore(image, candidate.box, loadVerifier, false, signal)) >= .75) {
           result.agreement = candidate.box;
         }
         if (score >= 0.50 && rank > best) {
@@ -169,27 +188,29 @@ async function inspectPhoto(
       if (observeRank) observeRank(result);
       else console.info('detector: shadow rank', result.selected, 'of', result.inspected, 'agreement', !!result.agreement);
     } catch {
+      checkScan(signal);
       console.warn('detector: ranked comparison unavailable');
     }
   }
   if (!hit) return undefined;
-  if (recovery) return (await verifyCrop(image, hit.box, DETECTOR.wideRecovery.minProbability)) ? hit.box : undefined;
+  if (recovery) return (await verifyCrop(image, hit.box, DETECTOR.wideRecovery.minProbability, signal)) ? hit.box : undefined;
   // This trial replaces the classifier for the unlocked shutter. Neither an
   // acceptance nor a veto from the old classifier enters its decision.
   if (!live && !compareRanks && independentTrialEnabled()) {
-    return (await readCropScore(image, hit.box, loadIndependentVerifier)) >= 0.50 ? hit.box : undefined;
+    return (await readCropScore(image, hit.box, loadIndependentVerifier, false, signal)) >= 0.50 ? hit.box : undefined;
   }
-  const score = await readCropScore(image, hit.box);
+  const score = await readCropScore(image, hit.box, loadVerifier, false, signal);
   if (score >= DETECTOR.verifier.minProbability) return hit.box;
   // Field trial covers rejected top boxes on stills without a live lock only.
   if (live || compareRanks || hit.confidence < 0.75 || score < 0.10 || score >= 0.25 || !fieldTrialEnabled()) return undefined;
   const zoom = cloverSquare(hit.box, width, height, 3);
   if (zoom.side >= Math.min(width, height)) return undefined;
   try {
-    if (!(await fieldAgrees(image, hit.box))) return undefined;
+    if (!(await fieldAgrees(image, hit.box, signal))) return undefined;
     const confirmed = (await candidates(zoom)).some((b) => b.confidence >= 0.6 && iou(b.box, hit.box) >= 0.5);
     return confirmed ? hit.box : undefined;
   } catch (error) {
+    checkScan(signal);
     console.warn('detector: optional field check unavailable', error);
     return undefined;
   }
@@ -201,6 +222,7 @@ async function extraFocus(
   model: Awaited<ReturnType<typeof loadDetector>>,
   reviewed: FractionBox[],
   check: () => void,
+  signal?: AbortSignal,
 ) {
   const { width, height } = image;
   const size = DETECTOR.inputSize;
@@ -233,9 +255,9 @@ async function extraFocus(
       reviewed.push(box);
       check();
       // Only new suggestions need both rotation pairs. Never veto a prior result.
-      if (!(await verifyCrop(image, box, .95))) continue;
+      if (!(await verifyCrop(image, box, .95, signal))) continue;
       check();
-      if (await readCropScore(image, box, loadVerifier, true) >= .95) {
+      if (await readCropScore(image, box, loadVerifier, true, signal) >= .95) {
         extra.push({ ...box, confidence: b.confidence, focusTrial: true });
       }
       check();
@@ -251,11 +273,13 @@ export async function wideScan(
   signal?: AbortSignal,
   source?: UprightImage,
   focus?: { previouslyReviewed: FractionBox[] },
+  files?: PhotoScope,
 ): Promise<WideResult> {
-  const checkActive = () => {
-    if (signal?.aborted) throw new Error('Scan cancelled');
-  };
-  const [model, original] = await Promise.all([loadDetector(), source ?? loadUpright(path)]);
+  const checkActive = () => checkScan(signal);
+  checkActive();
+  const model = await loadDetector();
+  checkActive();
+  const original = source ?? await loadUpright(path);
   checkActive();
   const image = mode === 'detail'
     ? original
@@ -276,6 +300,7 @@ export async function wideScan(
   };
   const found: CloverDetectionBox[] = [];
   for (let i = 0; i < tiles.length; i++) {
+    checkActive();
     onProgress(i, tiles.length);
     found.push(...(await detectTile(image, tiles[i].x, tiles[i].y)));
   }
@@ -288,7 +313,7 @@ export async function wideScan(
   for (const cand of stage1) {
     checkActive();
     try {
-      if (await verifyCrop(original, cand)) candidates.push(cand);
+      if (await verifyCrop(original, cand, undefined, signal)) candidates.push(cand);
     } catch (error) {
       if (!(error instanceof VerificationError)) throw error;
       incomplete = true;
@@ -308,7 +333,7 @@ export async function wideScan(
           best.x >= x && best.x < Math.min(w, x + size) && best.y >= y && best.y < Math.min(h, y + size)) {
         const candidate = { x: best.x / w, y: best.y / h, width: best.width / w, height: best.height / h, confidence: best.confidence };
         reviewed.push(candidate);
-        if (await verifyCrop(original, candidate, gate.minProbability)) candidates.push(candidate);
+        if (await verifyCrop(original, candidate, gate.minProbability, signal)) candidates.push(candidate);
       }
     } catch (error) {
       checkActive();
@@ -321,7 +346,7 @@ export async function wideScan(
   if (mode === 'detail' && focus && !incomplete) {
     try {
       const seen = [...focus.previouslyReviewed, ...reviewed];
-      const extra = await extraFocus(original, model, seen, checkActive);
+      const extra = await extraFocus(original, model, seen, checkActive, signal);
       checkActive();
       reviewed.push(...seen.slice(focus.previouslyReviewed.length + reviewed.length));
       candidates.push(...extra);
@@ -332,7 +357,10 @@ export async function wideScan(
     }
   }
   onProgress(tiles.length, tiles.length);
+  checkActive();
   const file = await image.saveToTemporaryFileAsync('jpg', 92);
+  files?.own(file);
+  checkActive();
   const recovered = stage1.length === 0 && candidates.some(b => !b.focusTrial);
-  return { candidates, reviewed, incomplete, recovered, uri: file.startsWith('file://') ? file : `file://${file}` };
+  return { candidates, reviewed, incomplete, recovered, uri: photoUri(file) };
 }

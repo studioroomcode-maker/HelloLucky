@@ -40,7 +40,7 @@ export const DETECTOR = {
   // A second look needs stronger evidence than the primary scan.
   wideRecovery: { minConfidence: 0.60, minProbability: 0.85 },
   // Stage-2 crop classifier (MobileNetV3-Small, 224×224, CPU ~4 ms): pure false-alarm veto on shutter & wide-scan.
-  // Measured on unseen merged/test (37/39 = 94.9% recall preserved, FP -20%), valid (FP -45%), holdout 300 (FA 2.33% → 0.33%).
+  // Legacy regression set, not field performance. Measured on merged/test (37/39 = 94.9% recall preserved, FP -20%), valid (FP -45%), holdout 300 (FA 2.33% → 0.33%).
   verifier: {
     inputSize: 224,
     cropPad: 1.5,

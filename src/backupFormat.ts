@@ -25,7 +25,7 @@ const u32 = (n: number) => {
   return out;
 };
 
-export const backupMagic = () => asciiBytes(MAGIC);
+export const backupMagic = (version: 1 | 2 = 1) => asciiBytes(version === 1 ? MAGIC : 'HLB2');
 
 /** Bytes that go before an entry's data. Names are short ASCII paths such as "data.json" or "finds/abc.jpg". */
 export function entryHeader(name: string, size: number) {
@@ -38,21 +38,67 @@ export function entryHeader(name: string, size: number) {
 }
 
 /** Entries of a backup, given a reader that returns up to `length` bytes (fewer only at the end of the file). */
-export function* readEntries(read: (length: number) => Uint8Array): Generator<{ name: string; data: Uint8Array }> {
+export function* readEntries(
+  read: (length: number) => Uint8Array,
+  size = 2 ** 31 - 1,
+  version?: (n: 1 | 2) => void,
+): Generator<{ name: string; data: Uint8Array }> {
+  if (!Number.isSafeInteger(size) || size < 4 || size > 2 ** 31 - 1) throw Error('backup: size');
+  let remaining = size;
   const take = (length: number) => {
+    if (length > remaining) throw new Error('backup: file is cut short');
+    remaining -= length;
     const bytes = read(length);
     if (bytes.length !== length) throw new Error('backup: file is cut short');
     return bytes;
   };
   const number = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
-  if (bytesText(read(4)) !== MAGIC) throw new Error('backup: not a Hello Luck backup');
+  const format = bytesText(take(4));
+  if (format !== MAGIC && format !== 'HLB2') throw new Error('backup: not a Hello Luck backup');
+  const modern = format === 'HLB2';
+  version?.(modern ? 2 : 1);
+  const names = new Set<string>();
+  const required = new Set<string>();
+  let total = 0;
   for (;;) {
     const head = read(4);
-    if (head.length === 0) return;
+    remaining -= head.length;
+    if (head.length === 0) {
+      if (modern && !names.has('complete')) throw new Error('backup: file is cut short');
+      if (!names.has('data.json') || [...required].some((path) => !names.has(path)))
+        throw new Error('backup: missing entry');
+      return;
+    }
     if (head.length !== 4) throw new Error('backup: file is cut short');
     const nameLength = number(head);
     if (nameLength > 200) throw new Error('backup: bad entry');
     const name = bytesText(take(nameLength));
-    yield { name, data: take(number(take(4))) };
+    if (
+      names.has(name) ||
+      names.has('complete') ||
+      (names.has('manifest.json') && name !== 'complete') ||
+      (modern && ((!names.size && name !== 'data.json') || name === 'auth.json')) ||
+      (!/^(data\.json|auth\.json|finds\/[\w-]{1,128}\.jpg)$/.test(name) &&
+        !(modern && (name === 'manifest.json' || name === 'complete')))
+    )
+      throw new Error('backup: bad name');
+    names.add(name);
+    const length = number(take(4));
+    total += length;
+    if (
+      !length ||
+      length > (name.startsWith('finds/') ? 32 : 16) * 1024 ** 2 ||
+      total > 2 ** 31 - 1 ||
+      names.size > 40_003
+    )
+      throw new Error('backup: limit');
+    const data = take(length);
+    if (name === 'data.json') {
+      const journal = JSON.parse(bytesText(data));
+      for (const f of journal.finds ?? []) {
+        for (const uri of [f.photoUri, f.cloverUri]) if (uri) required.add('finds/' + uri.split('/').pop());
+      }
+    }
+    yield { name, data };
   }
 }

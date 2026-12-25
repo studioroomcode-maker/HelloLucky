@@ -7,6 +7,9 @@ export type CloverDetectionBox = {
   confidence: number;
 };
 
+/** Which part of the frame was searched: the whole center square, or its magnified middle. */
+export type DetectionView = 'wide' | 'zoom';
+
 export type DetectionTrackerConfig = {
   requiredStreak: number;
   /** Smoothed confidence a track needs before it counts as found (candidates show below it). */
@@ -22,6 +25,8 @@ export type DetectionTrack = CloverDetectionBox & {
   streak: number;
   missedFrames: number;
   isStable: boolean;
+  /** The view that last matched. Absent when the caller does not alternate views. */
+  view?: DetectionView;
 };
 
 export type DetectionTrackerState = {
@@ -128,6 +133,7 @@ export function advanceDetectionTracker(
   config: DetectionTrackerConfig,
   // Optional raw box → track correspondence for picking an exact video frame.
   detectionIds?: string[],
+  view?: DetectionView,
 ): DetectionTrackerSnapshot {
   const pairCandidates: PairCandidate[] = [];
 
@@ -183,8 +189,15 @@ export function advanceDetectionTracker(
         streak,
         missedFrames: 0,
         isStable: streak >= config.requiredStreak && confidence >= config.minLockConfidence,
+        ...(view && { view }),
       });
 
+      return;
+    }
+
+    // The other view may be unable to see this one (too small, or outside the zoom), so it is no evidence of a miss.
+    if (view && track.view && track.view !== view) {
+      nextTracks.push(track);
       return;
     }
 
@@ -213,6 +226,7 @@ export function advanceDetectionTracker(
       streak: 1,
       missedFrames: 0,
       isStable: config.requiredStreak <= 1 && detection.confidence >= config.minLockConfidence,
+      ...(view && { view }),
     });
 
     nextTrackId += 1;

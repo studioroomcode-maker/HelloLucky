@@ -1,3 +1,4 @@
+import { safety } from '@/src/i18n/safety';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, Animated, Easing, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
@@ -7,14 +8,14 @@ import { ARROW, t } from '@/src/i18n';
 import { letterMessage, routeCities } from '@/src/letters';
 import { Envelope, Sticker, STICKER_COUNT } from '@/src/ui/art';
 import { playChime } from '@/src/services/chime';
-import { reportLetter, sendLuckyLetter, thankLetter, type LuckyLetter, type Place } from '@/src/services/sharing';
+import { reportLetter, sendLuckyLetter, thankLetter, type LuckyLetter } from '@/src/services/sharing';
 import { LuckBurst } from '@/src/ui/LuckBurst';
 import { LuckCard } from '@/src/ui/LuckCard';
 import { PrimaryButton } from '@/src/ui/PrimaryButton';
 
 /** A relay sends at once and spends today's one letter, so a stray tap first gets a gentle second thought. */
 export function confirmRelay(go: () => void) {
-  Alert.alert(t.relayConfirmTitle, t.relayConfirmBody, [
+  Alert.alert(t.relayConfirmTitle, t.relayConfirmBody+'\n'+safety.letterNotice, [
     { text: t.relayConfirmKeep, style: 'cancel' },
     { text: t.relayConfirmGo, onPress: go },
   ]);
@@ -45,16 +46,10 @@ export function confirmReport(id: string, done: () => void) {
  */
 export function LetterPopup({
   letter,
-  place,
   onDone,
-  onRelayed,
-  onThanked,
 }: {
   letter?: LuckyLetter;
-  place?: Place;
   onDone: (letter: LuckyLetter) => void;
-  onRelayed: () => void;
-  onThanked: () => void;
 }) {
   const palette = usePalette();
   const [opened, setOpened] = useState(false);
@@ -121,8 +116,8 @@ export function LetterPopup({
   const thank = (sticker: number) => {
     if (thanked !== undefined) return;
     setThanked(sticker);
-    thankLetter(letter.id, sticker, place?.city).then(onThanked, (error) => {
-      console.warn('letter: thanks failed', error);
+    thankLetter(letter, sticker).catch(() => {
+      Alert.alert(t.shareError);
       setThanked(undefined);
     });
   };
@@ -130,9 +125,8 @@ export function LetterPopup({
   const relay = async () => {
     setBusy(true);
     try {
-      await sendLuckyLetter(letter.message_key, letter.card_key, place, letter.id);
+      await sendLuckyLetter(letter.message_key, letter.card_key, undefined, letter.id);
       setRelayed(true);
-      onRelayed();
       Alert.alert(t.relaySent);
     } catch (error) {
       const message = String((error as Error)?.message);

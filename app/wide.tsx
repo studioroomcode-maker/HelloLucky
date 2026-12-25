@@ -1,7 +1,9 @@
+import { safety } from '@/src/i18n/safety';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,7 +12,10 @@ import { CameraColors, FONT } from '@/constants/theme';
 import { focusExperiment, pairExperiment } from '@/src/config/experiments';
 import { t } from '@/src/i18n';
 import { saveCapture } from '@/src/services/capture';
+import { runStillInference } from '@/src/services/detector/inferenceRuntime';
 import { pairScan } from '@/src/services/detector/pairScan';
+import type { PhotoScope } from '@/src/services/detector/scanLifecycle';
+import { cameraPhotoHandoffs, temporaryPhotos } from '@/src/services/detector/scanPhotos';
 import { appendDistinct, type FractionBox } from '@/src/services/detector/tiles';
 import { wideScan, type WideCandidate } from '@/src/services/detector/wideScan';
 import { LuckBurst } from '@/src/ui/LuckBurst';
@@ -33,12 +38,21 @@ function CloseUp({ uri, box, aspect, size }: { uri: string; box: FractionBox; as
 
 /** Wide scan result: the photo with candidate boxes; tap one to look closely, then keep it as a find. */
 export default function WideScan() {
-  const { path, compare, other } = useLocalSearchParams<{ path: string; compare?: string; other?: string }>();
+  const { path, compare, other, capture } = useLocalSearchParams<{ path: string; compare?: string; other?: string; capture?: string }>();
   const router = useRouter();
+  const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
+  const [attempt,setAttempt]=useState(0);
+  const [failed,setFailed]=useState(false);
+  const [authorized,setAuthorized]=useState(false);
   const [progress, setProgress] = useState<[number, number]>([0, 0]);
   const [candidates, setCandidates] = useState<WideCandidate[]>();
-  const [uri, setUri] = useState<string>();
+  const [display, setDisplay] = useState<{ uri: string; files: PhotoScope }>();
+  const uri = display?.uri;
+  const displayed = useRef<typeof display>(undefined);
+  const inputs = useRef<ReturnType<typeof cameraPhotoHandoffs.claim>>(undefined);
+  const focusJob = useRef<AbortController | undefined>(undefined);
+  const saveBusy = useRef(false);
   const [aspect, setAspect] = useState<number>();
   const [view, setView] = useState({ width: 0, height: 0 });
   const [picked, setPicked] = useState<number>();
@@ -53,46 +67,90 @@ export default function WideScan() {
   const requiresPick = detail || recovered || comparing;
 
   useEffect(() => {
+    const handoff = cameraPhotoHandoffs.claim(capture, path, other || undefined);
+    setAuthorized(!!handoff);
+    inputs.current = handoff;
+    return () => {
+      inputs.current = undefined;
+      handoff?.release();
+    };
+  }, [capture, path, other]);
+
+  useEffect(() => () => displayed.current?.files.release(), []);
+  useEffect(() => () => display?.files.release(), [display]);
+
+  useEffect(() => {
+    if (!isFocused) return;
+    const controller = new AbortController();
+    focusJob.current = controller;
+    return () => controller.abort();
+  }, [isFocused, path, other, capture]);
+
+  useEffect(() => {
+    if (!isFocused) return;
     const controller = new AbortController();
     const { signal } = controller;
+    const ownedInputs = inputs.current?.files;
+    if(!ownedInputs){setFailed(true);setCandidates([]);return;}
+    const files = temporaryPhotos();
+    let shown = false;
     const retained = detail && previous.current?.path === path ? previous.current.candidates : [];
     const focus = focusExperiment && detail && compare !== '1' && priorReview.current?.path === path
       ? { previouslyReviewed: priorReview.current.reviewed } : undefined;
-    const task = comparing && other
-      ? pairScan(path, other, (step, done, total) => {
-          if (!signal.aborted) {
+    const task = runStillInference(signal, async (active) => {
+      const releaseInputs = ownedInputs?.retain();
+      const releaseFiles = files.retain();
+      try {
+        if (comparing && other) {
+          return await pairScan(path, other, (step, done, total) => {
+            if (active.aborted) return;
             setPhase(step);
             setProgress([done, total]);
-          }
-        }, signal)
-      : wideScan(path, (done, total) => setProgress([done, total]), detail ? 'detail' : 'standard', signal, undefined, focus);
+          }, active, undefined, files);
+        }
+        return await wideScan(path, (done, total) => {
+          if (!active.aborted) setProgress([done, total]);
+        }, detail ? 'detail' : 'standard', active, undefined, focus, files);
+      } finally {
+        releaseInputs?.();
+        releaseFiles();
+      }
+    });
     task
       .then((result) => {
         if (signal.aborted) return;
+        setFailed(false);
         if (!detail) priorReview.current = result.incomplete ? null : { path, reviewed: result.reviewed };
         setIncomplete(result.incomplete || (comparing && !other));
         setRecovered(result.recovered);
-        setUri(result.uri);
+        shown = true;
+        const photo = { uri: result.uri, files };
+        displayed.current = photo;
+        setDisplay(photo);
         const found = appendDistinct(retained, result.candidates);
         setCandidates(found);
         if (!comparing && found.slice(retained.length).some(c => !c.focusTrial)) {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         }
       })
-      .catch((error) => {
+      .catch(() => {
         if (signal.aborted) return;
-        console.warn('wide: scan failed', error);
+        console.warn('wide scan unavailable');
         if (retained.length) {
           setIncomplete(true);
           setCandidates(retained);
           return;
         }
-        Alert.alert(t.wideError, undefined, [{ text: t.close, onPress: () => router.back() }]);
+        setFailed(true);
+        setCandidates([]);
+      })
+      .finally(() => {
+        if (!shown) files.release();
       });
     return () => {
       controller.abort();
     };
-  }, [path, router, detail, comparing, compare, other]);
+  }, [path, router, detail, comparing, compare, other, capture, isFocused,attempt]);
 
   // The photo is drawn with contentFit="contain"; boxes use the same letterboxed rectangle.
   const fit = (() => {
@@ -102,20 +160,32 @@ export default function WideScan() {
     return { left: (view.width - width) / 2, top: (view.height - height) / 2, width, height };
   })();
 
-  const save = async () => {
-    if (saving || !candidates?.length || (requiresPick && !pick)) return;
+  const persistWidePhoto = async (detected: boolean, box?: FractionBox, source = uri ?? path) => {
+    const signal = focusJob.current?.signal;
+    if (!signal || signal.aborted || saveBusy.current || !inputs.current) return;
+    const fromDisplay = display?.uri === source;
+    const release = (fromDisplay ? display?.files : inputs.current?.files)?.retain();
+    saveBusy.current = true;
     setSaving(true);
     try {
-      // Keep the upright image the boxes were drawn on.
-      // Close-up of the candidate the user looked at, else the most confident one.
-      const box = pick ?? [...(candidates ?? [])].sort((a, b) => b.confidence - a.confidence)[0];
-      const id = await saveCapture(uri ?? path, true, box);
-      router.replace({ pathname: '/find/[id]', params: { id, fresh: '1' } });
-    } catch (error) {
-      console.warn('wide: save failed', error);
-      Alert.alert(t.saveError);
+      const id = await saveCapture(source, detected, box);
+      if (!signal.aborted) router.replace({ pathname: '/find/[id]', params: detected ? { id, fresh: '1' } : { id } });
+    } catch {
+      console.warn('wide scan unavailable');
+      if (!signal.aborted) Alert.alert(t.saveError);
+    } finally {
+      release?.();
+      saveBusy.current = false;
       setSaving(false);
     }
+  };
+
+  const save = () => {
+    if (!candidates?.length || (requiresPick && !pick)) return;
+    // Save the exact displayed image and its chosen box.
+    const box = pick ?? [...candidates].sort((a, b) => b.confidence - a.confidence)[0];
+    if(box.focusTrial||!uri)return;
+    return persistWidePhoto(true, box);
   };
 
   const scanning = candidates === undefined;
@@ -127,7 +197,7 @@ export default function WideScan() {
   const pairHint = comparing && !incomplete && !candidates?.some((c) => c.otherView) ? t.pairUnclear : '';
   const current = Math.min(progress[0] + 1, progress[1] || 1);
   const nextIndex = candidates?.length ? ((picked ?? -1) + 1) % candidates.length : 0;
-  const status = scanning
+  const status = failed?t.wideError:scanning
     ? phase === 'wide' ? t.wideScanning(current, progress[1] || 1)
       : `${phase === 'zoom' ? t.pairZoom : t.pairMatch} ${current}/${progress[1]}`
     : candidates.length
@@ -207,10 +277,10 @@ export default function WideScan() {
                 <Ionicons name="chevron-forward" size={18} color="#fff" />
               </Pressable>
             ) : !pick ? <Text style={styles.hint}>{t.wideHint}</Text> : null}
-            <PrimaryButton icon="heart" label={t.wideSave} onPress={save} loading={saving} disabled={requiresPick && !pick} />
+            <PrimaryButton icon="heart" label={t.wideSave} onPress={save} loading={saving} disabled={(requiresPick && !pick)||!!pick?.focusTrial||!uri} />
           </>
         ) : null}
-        {!scanning && !detail && (candidates.length === 0 || (recovered && !comparing) || (focusExperiment && compare !== '1' && !incomplete)) ? (
+        {!scanning&&!failed&&!detail&&!comparing ? (
           <PrimaryButton
             icon="search"
             disabled={saving}
@@ -224,6 +294,11 @@ export default function WideScan() {
             }}
           />
         ) : null}
+        {!scanning&&failed&&authorized&&<PrimaryButton label={safety.restartAI} disabled={saving} onPress={()=>{
+          setCandidates(undefined);setFailed(false);setAttempt(n=>n+1);
+        }}/>}
+        {!scanning&&!confirmedCount&&authorized&&<PrimaryButton label={safety.privateSave} variant="secondary" loading={saving}
+          onPress={()=>void persistWidePhoto(false,undefined,path)}/>}
         {!scanning ? (
           <Pressable onPress={() => router.back()} accessibilityRole="button" hitSlop={8} style={styles.retry}>
             <Text style={styles.retryText}>{t.wideRetry}</Text>

@@ -54,11 +54,7 @@ Hello Luck(헬로럭)은 카메라를 클로버 밭에 비추기만 하면 휴�
 • 받은 행운을 이어 보내면, 내 행운이 어디까지 여행했는지 여정 지도로 볼 수 있어요
 • 행운 지도 — 전 세계 사람들이 찾은 행운 장소를 지도에서 만나요
 
-■ 내 정보는 내 폰에
-• 카메라 영상은 기기 안에서만 분석하고, 어디에도 보내지 않아요
-• 원본 사진과 메모는 기기 밖으로 나가지 않아요 (행운 지도에는 클로버 부분만 잘라낸 작은 사진이 올라가요)
-• 회원가입·광고·결제가 없어요
-• 행운 지도에는 내가 직접 고른 기록의 장소와 날짜만 올라가요. 행운 편지에는 정해진 문구와 도시 이름만 담겨요
+카메라 영상은 기기에서 분석해요. 지도에는 직접 선택하거나 별도로 자동 공개를 켜면 위치·시각·확대 사진이 공개돼요. 익명 편지는 정해진 문구와 확대 사진을 사용하며 내 위치는 보내지 않아요. 친구 공유나 백업으로 사진과 메모를 내보낼 수 있어요.
 
 ※ 인식 정확도는 빛, 거리, 풀 상태에 따라 달라질 수 있어요.
 
@@ -85,11 +81,7 @@ Hello Luck lets the AI inside your phone point out likely lucky clovers, live, a
 • Pass on luck you received and watch how far it travels on the journey map
 • Lucky Map: see where people around the world found their luck
 
-■ Your data stays on your phone
-• The camera feed is analyzed on your device and never uploaded
-• Original photos and notes never leave your phone (the Lucky Map shows only a small close-up of the clover)
-• No sign-up, no ads, no purchases
-• Only the place and date of finds you choose go on the Lucky Map; lucky letters carry only a preset message and a city name
+Camera analysis runs on your phone. A one-time share or optional automatic sharing publishes the location, time and any close-up. Anonymous letters use preset text and available close-ups without adding your location. Sharing with friends or exporting backups can send photos and notes outside the app.
 
 Detection accuracy depends on light, distance and the grass.
 

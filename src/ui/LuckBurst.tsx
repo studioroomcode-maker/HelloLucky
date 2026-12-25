@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from 'react-native';
 
 import { Confetti } from '@/src/ui/art';
 
@@ -10,6 +10,13 @@ const COUNT = 14;
  * `scale` shrinks the spread and pieces (a small pop around an icon); `color` replaces the green.
  */
 export function LuckBurst({ trigger, scale = 1, color = '#3DAA4E' }: { trigger: number; scale?: number; color?: string }) {
+  const [reduced,setReduced]=useState(true);
+  useEffect(()=>{
+    let live=true;
+    const sub=AccessibilityInfo.addEventListener('reduceMotionChanged',setReduced);
+    void AccessibilityInfo.isReduceMotionEnabled().then(v=>{if(live)setReduced(v);},()=>{});
+    return ()=>{live=false;sub.remove();};
+  },[]);
   const progress = useRef(new Animated.Value(0)).current;
   const particles = useMemo(
     () =>
@@ -30,7 +37,7 @@ export function LuckBurst({ trigger, scale = 1, color = '#3DAA4E' }: { trigger: 
   );
 
   useEffect(() => {
-    if (!trigger) return;
+    if (reduced || !trigger) return;
     progress.setValue(0);
     Animated.timing(progress, {
       toValue: 1,
@@ -38,9 +45,10 @@ export function LuckBurst({ trigger, scale = 1, color = '#3DAA4E' }: { trigger: 
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
-  }, [trigger, progress]);
+    return ()=>progress.stopAnimation();
+  }, [trigger, progress, reduced]);
 
-  if (!trigger) return null;
+  if (reduced || !trigger) return null;
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       <View style={styles.center}>

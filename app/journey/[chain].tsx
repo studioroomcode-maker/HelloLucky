@@ -1,3 +1,4 @@
+import { safety } from '@/src/i18n/safety';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Share from 'react-native-share';
@@ -23,7 +24,7 @@ import { flagEmoji, letterMessage, myPlace } from '@/src/letters';
 import { nickname } from '@/src/nicknames';
 import { useFinds, useSettings } from '@/src/services/findsStore';
 import { countryCodeAt } from '@/src/services/location';
-import { myJourneys, type Journey } from '@/src/services/sharing';
+import { currentUserId, myJourneys, type Journey } from '@/src/services/sharing';
 import { bubbleAt, JourneyCard, tripDone, tripMs, tripProgress } from '@/src/ui/JourneyCard';
 import { CARDS } from '@/src/ui/LuckCard';
 import { PrimaryButton } from '@/src/ui/PrimaryButton';
@@ -67,6 +68,7 @@ export default function JourneyMap() {
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const map = useRef<MapView>(null);
+  const [reload,setReload]=useState(0);
   const [journey, setJourney] = useState<Journey | null>();
   const cardRef = useRef<View>(null);
   const [sharing, setSharing] = useState(false);
@@ -99,10 +101,14 @@ export default function JourneyMap() {
   const [mapOpen, setMapOpen] = useState(true);
   // Country code per stop index, filled in as the OS geocoder answers.
   const [countries, setCountries] = useState<Record<number, string>>({});
-  const { journeyFinds, nickname: myName } = useSettings();
+  const [owner,setOwner]=useState<string>();
+  useEffect(()=>{void currentUserId().then(setOwner,()=>{});},[]);
+  const { events, journeyFinds, journeyOwners, nickname: myName } = useSettings();
   const finds = useFinds();
   // My clover for a journey I started from a find; the samples borrow my latest one.
-  const source = journeyFinds[chain] ? finds.find((f) => f.id === journeyFinds[chain]) : chain.startsWith('sample-') ? finds[0] : undefined;
+  const source = owner && journeyOwners?.[chain]===owner && journeyFinds[chain]
+    ? finds.find(f=>!f.privateOnly&&f.id===journeyFinds[chain])
+    : chain.startsWith('sample-')?finds.find(f=>!f.privateOnly):undefined;
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
@@ -117,13 +123,14 @@ export default function JourneyMap() {
   }, []);
 
   useEffect(() => {
-    myJourneys()
-      .then((list) => setJourney(list.find((j) => j.chain === chain) ?? null))
-      .catch((error) => {
-        console.warn('journey: load failed', error);
-        setJourney(null);
-      });
-  }, [chain]);
+    let active=true;
+    setJourney(undefined);
+    const timer=setTimeout(()=>{if(active){setJourney(null);active=false;}},20000);
+    void myJourneys().then(list=>{if(active)setJourney(list.find(j=>j.chain===chain)??null);},()=>{
+      if(active)setJourney(null);
+    }).finally(()=>clearTimeout(timer));
+    return ()=>{active=false;clearTimeout(timer);};
+  }, [chain,reload]);
 
   useEffect(() => {
     let cancelled = false;
@@ -246,8 +253,8 @@ export default function JourneyMap() {
       const url = await captureCard();
       await copyShareText(t.shareLink(SHARE_URL));
       await Share.open({ url, type: 'image/png', message: t.shareLink(SHARE_URL), failOnCancel: false });
-    } catch (error) {
-      console.warn('journey: share failed', error);
+    } catch {
+      console.warn('journey: share failed');
     } finally {
       setSharing(false);
     }
@@ -261,8 +268,8 @@ export default function JourneyMap() {
       if (!granted) throw new Error('journey: photo permission denied');
       await MediaLibrary.saveToLibraryAsync(await captureCard());
       Alert.alert(t.journeySaved);
-    } catch (error) {
-      console.warn('journey: save failed', error);
+    } catch {
+      console.warn('journey: save failed');
       Alert.alert(t.saveError);
     } finally {
       setSaving(false);
@@ -350,8 +357,8 @@ export default function JourneyMap() {
       if (!granted) throw new Error('journey: photo permission denied');
       await MediaLibrary.saveToLibraryAsync(`file://${file}`);
       Alert.alert(t.journeyVideoSaved);
-    } catch (error) {
-      console.warn('journey: video failed', error);
+    } catch {
+      console.warn('journey: video failed');
       await JourneyVideo.cancel().catch(() => {});
       Alert.alert(t.saveError);
     } finally {
@@ -366,10 +373,14 @@ export default function JourneyMap() {
   return (
     <View style={[styles.flex, { backgroundColor: palette.background }]}>
       <ScreenHeader title={t.journeyTitle} />
+      {journey&&owner&&journey.started_by_me&&events?.[owner+'/thanks/'+chain]?
+        <Text style={[styles.note,{color:palette.text}]}>{t.thanksNewsTitle} ✓</Text>:null}
       {journey === undefined ? (
         <ActivityIndicator style={styles.center} color={palette.primary} />
       ) : journey === null ? (
-        <Text style={[styles.note, { color: palette.muted }]}>{t.mapError}</Text>
+        <Pressable accessibilityRole="button" onPress={()=>setReload(v=>v+1)}>
+          <Text style={[styles.note,{color:palette.text}]}>{t.mapError} · {safety.retry}</Text>
+        </Pressable>
       ) : (
         <>
           {/* While the video records, its progress sits here: above the map box, so it never ends up in the frames. */}

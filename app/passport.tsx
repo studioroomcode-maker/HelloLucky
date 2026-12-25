@@ -80,11 +80,10 @@ export default function Passport() {
   const finds = useFinds();
 
   useEffect(() => {
-    myJourneys().then(setJourneys, (error) => {
-      console.warn('passport: load failed', error);
+    myJourneys().then(setJourneys, () => {
       setFailed(true);
     });
-    myLetters().then(setLetters, (error) => console.warn('passport: letters failed', error));
+    myLetters().then(setLetters, () => setLetters([]));
   }, []);
 
   // Clovers on the cheers I received from that city.

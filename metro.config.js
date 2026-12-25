@@ -9,6 +9,9 @@ if (!config.resolver.assetExts.includes('tflite')) {
   config.resolver.assetExts.push('tflite');
 }
 
+// Metro's transform cache ignores env values: a normal export after a field-test build would reuse the enabled flag.
+if (process.env.EXPO_PUBLIC_CLOVER_ZOOM) config.cacheVersion = `${config.cacheVersion ?? ''}-clover-zoom`;
+
 // Only the named local development trial can see an unbundled training artifact.
 // Normal builds and production exports resolve independentAsset.ts to null.
 const trial = process.env.HELLOLUCKY_VERIFIER;

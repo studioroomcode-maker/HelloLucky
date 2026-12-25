@@ -1,6 +1,6 @@
 import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg';
 
-import { LEAF } from './leaf';
+import { LEAF_SMOOTH } from './leaf';
 
 const GREEN = '#3DAA4E';
 const DARK = '#23803A';
@@ -10,7 +10,7 @@ function Clover({ x, y, s, leaves = 4, color = GREEN }: { x: number; y: number; 
   return (
     <G transform={`translate(${x} ${y}) scale(${s})`}>
       {angles.map((deg) => (
-        <Path key={deg} d={LEAF} fill={color} transform={`rotate(${deg}) translate(0 -0.06)`} />
+        <Path key={deg} d={LEAF_SMOOTH} fill={color} transform={`rotate(${deg}) translate(0 -0.06)`} />
       ))}
     </G>
   );

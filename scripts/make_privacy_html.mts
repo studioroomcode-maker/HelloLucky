@@ -8,10 +8,9 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const body = (rows: readonly (readonly [string, string])[]) =>
   rows.map(([h, b]) => `  <h2>${esc(h)}</h2><p>${esc(b)}</p>`).join('\n');
 
-const head = readFileSync(out, 'utf8').split('<main>')[0];
-writeFileSync(
-  out,
-  `${head}<main>
+const previous=readFileSync(out,'utf8').replaceAll('\r','');
+const head = previous.split('<main>')[0];
+const generated=`${head}<main>
   <!-- Generated from src/privacyText.ts by scripts/make_privacy_html.mts -->
   <h1>Hello Luck 개인정보처리방침</h1>
   <p class="date">시행일 ${POLICY_DATE}</p>
@@ -25,6 +24,8 @@ ${body(privacy.en)}
 </main>
 </body>
 </html>
-`,
-);
+`;
+if(process.argv.includes('--check')){
+  if(generated!==previous)throw Error('Privacy HTML is stale');
+}else writeFileSync(out,generated);
 console.log(`docs/privacy-policy.html ← ${privacy.ko.length} sections, contact ${CONTACT_EMAIL}`);

@@ -1,8 +1,9 @@
+import { usePreventRemove } from '@react-navigation/native';
 import { useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
-  LayoutChangeEvent,
   Linking,
   Pressable,
   ScrollView,
@@ -10,27 +11,34 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import Share from 'react-native-share';
 import { captureRef } from 'react-native-view-shot';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 
-import { usePalette, FONT } from '@/constants/theme';
+import { usePalette, useScene, FONT } from '@/constants/theme';
 import { CHEVRON_BACK, formatDate, t } from '@/src/i18n';
-import { bumpCounters, deleteFind, getSettings, MAP_RULES, updateFind, updateSettings, useFinds, useSettings } from '@/src/services/findsStore';
-import { canShare, shareFind, sharingAvailable, unshareFind } from '@/src/services/sharing';
+import { safety } from '@/src/i18n/safety';
+import { mutateJournal, journalGeneration, deleteFind, MAP_RULES, updateFind, updateSettings, useFinds, useSettings } from '@/src/services/findsStore';
+import { linkedJourneys } from '@/src/services/journeyLinks';
+import { currentUserId, myJourneys, shareWithFriend, canShare, shareFind, sharingAvailable, unshareFind } from '@/src/services/sharing';
 import { projectToView } from '@/src/services/detector/frameMapping';
 import { SHARE_URL } from '@/src/config/links';
 import { copyShareText } from '@/src/shareText';
 import { PrimaryButton } from '@/src/ui/PrimaryButton';
 import { fortuneFor } from '@/src/fortune';
+import { potStage } from '@/src/pot';
 import { FoundPopup } from '@/src/ui/FoundPopup';
 import { LuckBurst } from '@/src/ui/LuckBurst';
+import { LuckPot } from '@/src/ui/LuckPot';
 import { SendLuckSheet } from '@/src/ui/SendLuckSheet';
 import { CornerFrame } from '@/src/ui/TrackBox';
+import { Words, wordEms } from '@/src/ui/Words';
 
 /** Google Maps on both platforms: the app when installed (universal link), otherwise the website. */
 function mapUrl(latitude: number, longitude: number) {
@@ -44,16 +52,42 @@ export default function FindDetail() {
   const router = useRouter();
   const palette = usePalette();
   const insets = useSafeAreaInsets();
-  const find = useFinds().find((item) => item.id === id);
+  const scene = useScene();
+  const { width, fontScale } = useWindowDimensions();
+  const finds = useFinds();
+  const find = finds.find((item) => item.id === id);
   const [note, setNote] = useState(find?.note ?? '');
   const scrollRef = useRef<ScrollView>(null);
+  const noteTop = useRef(0);
   const shareRef = useRef<View>(null);
   const [shareNote, setShareNote] = useState('');
   const settings = useSettings();
+  const generation=journalGeneration();
+  const [journeyBusy,setJourneyBusy]=useState(false);
   const [mapBusy, setMapBusy] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
-  const [photoView, setPhotoView] = useState({ width: 0, height: 0 });
 
+  const navigation=useNavigation();
+  const savingNote=useRef(false);
+  const dirty=!!find&&note.trim()!==find.note.trim();
+  const draft=useRef<{value:string;work:Promise<void>}|undefined>(undefined);
+  const persistNote=()=>{
+    if(!find||!dirty)return Promise.resolve();
+    const value=note.trim();
+    if(draft.current?.value===value)return draft.current.work;
+    const work=updateFind(find.id,{note:value},generation).finally(()=>{
+      if(draft.current?.work===work)draft.current=undefined;
+    });
+    draft.current={value,work};
+    return work;
+  };
+  usePreventRemove(dirty,({data})=>{
+    if(!find||savingNote.current)return;
+    savingNote.current=true;
+    void persistNote().then(()=>{
+      requestAnimationFrame(()=>navigation.dispatch(data.action));
+    },()=>Alert.alert(t.saveError,safety.retry)).finally(()=>{savingNote.current=false;});
+  });
   const goHome = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
   if (!find) {
@@ -65,41 +99,72 @@ export default function FindDetail() {
     );
   }
 
+  const openJourney=async()=>{
+    if(journeyBusy)return;
+    setJourneyBusy(true);
+    try{
+      const owner=await currentUserId();
+      if(!owner){Alert.alert(safety.noOwner);return;}
+      const journeys=await myJourneys(false);
+      if(await currentUserId()!==owner||journalGeneration()!==generation)throw Error('Expired journey');
+      // A pre-upgrade link is usable only after the server confirms this account started it.
+      const verified={...settings.journeyOwners};
+      for(const j of journeys)if(j.started_by_me&&!j.chain.startsWith('sample-')&&
+        settings.journeyFinds[j.chain]===find.id&&!verified[j.chain])verified[j.chain]=owner;
+      if(Object.keys(verified).length!==Object.keys(settings.journeyOwners??{}).length){
+        await mutateJournal('verify journeys',d=>({...d,settings:{...d.settings,
+          journeyOwners:{...verified,...d.settings.journeyOwners}}}),generation);
+      }
+      const matches=linkedJourneys(find,owner,{...settings,journeyOwners:verified},journeys);
+      const open=(chain:string)=>router.push({pathname:'/journey/[chain]',params:{chain}});
+      if(!matches.length)Alert.alert(safety.noOwner,t.journeyNoMap,[
+        {text:t.cancel,style:'cancel'},{text:t.journeyTitle,onPress:()=>router.push({pathname:'/letters',params:{tab:'journeys'}})}]);
+      else if(matches.length===1)open(matches[0].chain);
+      else Alert.alert(safety.journey,undefined,[
+        ...matches.slice(0,2).map(j=>({text:formatDate(j.updated_at)+(j.came_home?' · '+t.cameHome:''),onPress:()=>open(j.chain)})),
+        {text:t.journeyTitle,onPress:()=>router.push({pathname:'/letters',params:{tab:'journeys'}})}]);
+    }catch{Alert.alert(t.mapError,undefined,[{text:t.cancel,style:'cancel'},{text:safety.retry,onPress:openJourney}]);}
+    finally{setJourneyBusy(false);}
+  };
+  const fortune = fortuneFor(find);
   const hasLocation = find.latitude != null && find.longitude != null;
 
+  // The photo as the share card draws it: styles.photo at full width.
+  const photoView = { width, height: Math.min((width * 4) / 3, 520) };
+  const frame =
+    find.cloverBox && find.photoAspect
+      ? projectToView(
+          {
+            x: find.cloverBox.x * find.photoAspect,
+            y: find.cloverBox.y,
+            width: find.cloverBox.width * find.photoAspect,
+            height: find.cloverBox.height,
+            confidence: 1,
+          },
+          find.photoAspect,
+          1,
+          photoView.width,
+          photoView.height,
+        )
+      : undefined;
   const photo = (
     <>
       <Image source={{ uri: find.photoUri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
-      {find.cloverBox && find.photoAspect && photoView.width ? (
-        // Where the AI saw the clover, on the photo as it is drawn ("cover"); shared images keep it too.
-        <CornerFrame
-          rect={projectToView(
-            {
-              x: find.cloverBox.x * find.photoAspect,
-              y: find.cloverBox.y,
-              width: find.cloverBox.width * find.photoAspect,
-              height: find.cloverBox.height,
-              confidence: 1,
-            },
-            find.photoAspect,
-            1,
-            photoView.width,
-            photoView.height,
-          )}
-        />
-      ) : null}
-      <Image source={require('@/assets/logo.png')} style={styles.watermark} contentFit="contain" accessible={false} />
+      {/* Where the AI saw the clover, on the photo as it is drawn ("cover"); shared images keep it too. */}
+      {frame ? <CornerFrame rect={frame} /> : null}
     </>
   );
-
-  const saveNote = () => {
-    if (note !== find.note) updateFind(find.id, { note: note.trim() }).catch(() => Alert.alert(t.saveError));
-  };
+  // The hills cover the bottom of the photo on screen, so it slides up until the clover sits in the open part.
+  const k = Math.min(width, 440) / 390;
+  const sceneHeight = Math.round(402 * k);
+  const cloverY = frame ? frame.top + frame.height / 2 : photoView.height / 2;
+  const lift = Math.min(Math.max(cloverY - sceneHeight * 0.45, 0), Math.max(photoView.height - sceneHeight, 0));
 
   // Share the photo (with its watermark) with the message drawn under it, plus an invite line, so friends can find the app.
   const share = async (note: string) => {
     setSendOpen(false);
     try {
+      await shareWithFriend(find.id,async()=>{
       setShareNote(note);
       // Let the share card re-render with the new note before it is captured.
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -112,21 +177,21 @@ export default function FindDetail() {
         message,
         failOnCancel: false,
       });
-      if (result.success) {
-        bumpCounters({ sentLuck: 1 }).catch(() => {});
-        updateFind(find.id, { luckSent: true }).catch(() => {});
-      }
-    } catch (error) {
-      console.warn('detail: share failed', error);
+      return result.success===true && result.message!=='CANCELED' && !result.dismissedAction;
+      },generation);
+    } catch {
+      Alert.alert(safety.sendUnknown);
     }
   };
+
+  // The largest text on the screen, shrunk only until its longest word fits on a line.
+  const fontSize = Math.min(fortune.length > 40 ? 26 : 30, (width - 48) / (wordEms(fortune) * Math.min(fontScale, 1.4)));
 
   const publish = async () => {
     setMapBusy(true);
     try {
       await shareFind(find);
     } catch (error) {
-      console.warn('detail: share failed', error);
       Alert.alert(/rate_limit/.test(String((error as Error)?.message)) ? t.shareRateLimit : t.shareError);
     } finally {
       setMapBusy(false);
@@ -134,8 +199,9 @@ export default function FindDetail() {
   };
 
   const shareToMap = () => {
-    if (settings.mapRules >= MAP_RULES) return publish();
-    Alert.alert(t.rulesTitle, t.rulesBody, [
+    if (settings.mapRules === MAP_RULES) return Alert.alert(t.rulesTitle,safety.publicOnce,[
+      {text:t.cancel,style:'cancel'},{text:t.rulesAgree,onPress:publish}]);
+    Alert.alert(t.rulesTitle, t.rulesBody+'\n'+safety.publicOnce, [
       { text: t.cancel, style: 'cancel' },
       {
         text: t.rulesAgree,
@@ -147,14 +213,12 @@ export default function FindDetail() {
     ]);
   };
 
-  // A new find goes on the Lucky Map by default once the current notice is accepted (the map button asks otherwise),
-  // quietly, so no dialog cuts into the celebration. "지도에서 빼기" takes it off.
   const autoPin = async () => {
     if (!autoPinPending.current) return;
     autoPinPending.current = false;
-    if (settings.mapRules < MAP_RULES || !canShare(find) || find.sharedId) return;
+    if (!settings.autoPublish || !find.locationConfirmed || settings.mapRules !== MAP_RULES || !canShare(find) || find.sharedId) return;
     setMapBusy(true);
-    await shareFind(find).catch((error) => console.warn('detail: auto pin failed', error));
+    await shareFind(find,true).catch(() => Alert.alert(t.shareError));
     setMapBusy(false);
   };
 
@@ -173,7 +237,7 @@ export default function FindDetail() {
         style: 'destructive',
         onPress: async () => {
           setMapBusy(true);
-          await unshareFind(find).catch(() => Alert.alert(t.shareError));
+          await unshareFind(find).then(done=>Alert.alert(done?safety.synced:safety.pending),()=>Alert.alert(t.shareError,safety.noOwner));
           setMapBusy(false);
         },
       },
@@ -187,10 +251,13 @@ export default function FindDetail() {
         text: t.delete,
         style: 'destructive',
         onPress: async () => {
-          goHome();
-          // Best effort: a delete without network still removes the find locally.
-          await unshareFind(find).catch((error) => console.warn('detail: unshare on delete failed', error));
-          await deleteFind(find.id);
+          try {
+            if(generation!==journalGeneration())throw Error('Expired deletion');
+            const done=await unshareFind(find,true);
+            await deleteFind(find.id,generation);
+            requestAnimationFrame(goHome);
+            if(!done)Alert.alert(safety.pending);
+          } catch {Alert.alert(t.saveError,safety.noOwner);}
         },
       },
     ]);
@@ -201,194 +268,182 @@ export default function FindDetail() {
     <KeyboardAvoidingView style={styles.flex} behavior="padding">
       <ScrollView
         ref={scrollRef}
-        style={styles.flex}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+        style={[styles.flex, { backgroundColor: palette.surface }]}
+        contentContainerStyle={styles.page}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.photo} onLayout={(event: LayoutChangeEvent) => setPhotoView(event.nativeEvent.layout)}>
-          {photo}
+        <View style={[styles.scene, { height: sceneHeight }]}>
+          <View style={[styles.photo, styles.lifted, { top: -lift }]}>{photo}</View>
+          <Svg style={styles.hill} width={width} height={84 * k} viewBox="0 318 390 84" preserveAspectRatio="none">
+            <Path d="M0 392C90 340 190 378 250 358S350 328 390 342V402H0Z" fill={scene.mid} />
+          </Svg>
+          <View style={[styles.pot, { bottom: 22.5 * k, right: -7 * k }]}>
+            <LuckPot stage={potStage(finds.length).stage} size={150 * k} />
+          </View>
+          <Svg style={styles.hill} width={width} height={63 * k} viewBox="0 340 390 63" preserveAspectRatio="none">
+            <Path d="M0 402Q195 314 390 402V403H0Z" fill={palette.surface} />
+          </Svg>
+          <Pressable
+            onPress={confirmDelete}
+            accessibilityRole="button"
+            accessibilityLabel={t.delete}
+            style={({ pressed }) => [styles.round, { right: 14, top: insets.top + 8, backgroundColor: palette.surface }, pressed && styles.pressed]}
+          >
+            <Ionicons name="trash-outline" size={21} color={palette.text} />
+          </Pressable>
         </View>
 
-        <View style={styles.content}>
-          {fresh ? (
-            <Text style={[styles.freshTitle, { color: palette.primary }]} accessibilityRole="header">
-              {t.newFindTitle}
+        <View style={[styles.content, { backgroundColor: palette.surface }]}>
+          <View style={styles.fortune}>
+            <Text style={[styles.lead, { color: palette.primary }]}>{fresh ? t.newFindTitle : t.fortuneLabel}</Text>
+            <Words text={fortune} style={{ ...styles.fortuneText, color: palette.text, fontSize, lineHeight: fontSize * 1.3 }} center header />
+            <Text style={[styles.meta, { color: palette.muted }]}>
+              {[formatDate(find.createdAt), find.aiDetected ? t.aiFound : ''].filter(Boolean).join(' · ')}
             </Text>
-          ) : null}
-
-          <View style={styles.metaRow}>
-            <Text style={[styles.date, { color: palette.text }]}>{formatDate(find.createdAt)}</Text>
-            {find.aiDetected ? (
-              <View style={[styles.aiChip, { backgroundColor: palette.surfaceAlt }]}>
-                <Ionicons name="sparkles" size={13} color={palette.primary} />
-                <Text style={[styles.aiChipText, { color: palette.primary }]}>{t.aiFound}</Text>
-              </View>
-            ) : null}
           </View>
 
-          <View style={[styles.fortune, { backgroundColor: palette.surfaceAlt }]}>
-            <View style={styles.fortuneHead}>
-              <Ionicons name="sparkles" size={15} color={palette.primary} />
-              <Text style={[styles.fortuneLabel, { color: palette.primary }]}>{t.fortuneLabel}</Text>
-            </View>
-            <Text style={[styles.fortuneText, { color: palette.text }]}>{fortuneFor(find)}</Text>
-          </View>
-
-          <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-            <Ionicons name="location-outline" size={20} color={palette.muted} />
-            <Text
-              style={[styles.cardText, { color: hasLocation ? palette.text : palette.muted }]}
-              numberOfLines={2}
-            >
+          <View style={styles.row}>
+            <Ionicons name="location" size={22} color={hasLocation ? palette.primary : palette.muted} />
+            <Text style={[styles.rowText, { color: hasLocation ? palette.text : palette.muted }]}>
               {find.place ??
                 (hasLocation ? `${find.latitude!.toFixed(4)}, ${find.longitude!.toFixed(4)}` : t.noPlace)}
             </Text>
             {hasLocation ? (
               <Pressable
-                onPress={() => Linking.openURL(mapUrl(find.latitude!, find.longitude!)).catch(() => {})}
-                hitSlop={8}
+                onPress={() => Linking.openURL(mapUrl(find.latitude!, find.longitude!)).catch(() => Alert.alert(t.mapError))}
                 accessibilityRole="link"
+                style={styles.linkBtn}
               >
                 <Text style={[styles.link, { color: palette.primary }]}>{t.openMap}</Text>
               </Pressable>
             ) : null}
           </View>
 
-          {sharingAvailable ? (
-            find.sharedId ? (
-              <View
-                style={[styles.card, { backgroundColor: palette.surfaceAlt, borderColor: palette.border }]}
-              >
-                {/* What the map shows: the clover close-up, never this photo. */}
-                {find.cloverUri ? (
-                  <Image source={{ uri: find.cloverUri }} style={styles.cloverThumb} contentFit="cover" />
-                ) : (
-                  <Ionicons name="earth" size={20} color={palette.primary} />
-                )}
-                <Text style={[styles.cardText, { color: palette.text }]}>{t.sharedOnMap}</Text>
-                <Pressable onPress={stopSharing} disabled={mapBusy} hitSlop={8} accessibilityRole="button">
-                  <Text style={[styles.link, { color: palette.danger }]}>{t.unshare}</Text>
-                </Pressable>
-              </View>
-            ) : canShare(find) ? (
-              <PrimaryButton
-                icon="earth"
-                label={t.shareToMap}
-                onPress={shareToMap}
-                loading={mapBusy}
-                variant="secondary"
-              />
-            ) : (
-              <Text style={[styles.hint, { color: palette.muted }]}>
-                {find.aiDetected ? t.shareNeedsLocation : t.shareNeedsAi}
-              </Text>
-            )
+          {sharingAvailable && find.sharedId ? (
+            <View style={styles.row}>
+              {/* What the map shows: the clover close-up, never this photo. */}
+              {find.cloverUri ? (
+                <Image source={{ uri: find.cloverUri }} style={styles.cloverThumb} contentFit="cover" />
+              ) : (
+                <Ionicons name="earth" size={22} color={palette.primary} />
+              )}
+              <Text style={[styles.rowText, { color: palette.text }]}>{t.sharedOnMap}</Text>
+              <Pressable onPress={stopSharing} disabled={mapBusy} accessibilityRole="button" style={styles.linkBtn}>
+                <Text style={[styles.link, { color: palette.danger }]}>{t.unshare}</Text>
+              </Pressable>
+            </View>
           ) : null}
 
-          <Text style={[styles.label, { color: palette.muted }]}>{t.noteLabel}</Text>
-          <TextInput
-            value={note}
-            onChangeText={setNote}
-            onBlur={saveNote}
-            onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 300)}
-            placeholder={t.notePlaceholder}
-            placeholderTextColor={palette.muted}
-            multiline
-            maxLength={500}
-            accessibilityLabel={t.noteLabel}
-            style={[
-              styles.note,
-              { color: palette.text, backgroundColor: palette.surface, borderColor: palette.border },
-            ]}
-          />
-
-          <View style={styles.actions}>
-            <View style={styles.action}>
-              <PrimaryButton
-                icon="paper-plane-outline"
-                label={t.share}
-                onPress={() => setSendOpen(true)}
-              />
-            </View>
-            <View style={styles.done}>
-              <PrimaryButton
-                icon="checkmark"
-                label={t.done}
-                onPress={() => {
-                  saveNote();
-                  goHome();
-                }}
-                variant="secondary"
-              />
-            </View>
+          <View style={[styles.row, styles.noteRow]} onLayout={(event) => { noteTop.current = event.nativeEvent.layout.y; }}>
+            <Ionicons name="pencil" size={21} color={palette.primary} style={styles.noteIcon} />
+            <TextInput
+              value={note}
+              onChangeText={setNote}
+              onBlur={()=>void persistNote().catch(()=>{if(!savingNote.current)Alert.alert(t.saveError);})}
+              // Once the keyboard is up, the note goes just under the top of what is left of the screen.
+              onFocus={() => setTimeout(() => scrollRef.current?.scrollTo({ y: sceneHeight + noteTop.current - insets.top - 64, animated: true }), 300)}
+              placeholder={t.notePlaceholder}
+              placeholderTextColor={palette.muted}
+              multiline
+              maxLength={500}
+              accessibilityLabel={t.noteLabel}
+              style={[styles.note, { color: palette.text }]}
+            />
           </View>
 
-          <Pressable onPress={confirmDelete} style={styles.deleteBtn} accessibilityRole="button" hitSlop={8}>
-            <Ionicons name="trash-outline" size={18} color={palette.danger} />
-            <Text style={[styles.deleteText, { color: palette.danger }]}>{t.delete}</Text>
-          </Pressable>
+          {!find.privateOnly&&Object.values(settings.journeyFinds).includes(find.id)&&
+            <PrimaryButton flat label={safety.journey} icon="map-outline" variant="secondary" loading={journeyBusy} onPress={openJourney}/>}
+        </View>
+
+        <Svg width={width} height={31 * k} viewBox="0 0 390 31" preserveAspectRatio="none">
+          <Path d="M0 30Q195 -26 390 30V31H0Z" fill={scene.bar} />
+        </Svg>
+        <View style={[styles.actions, { backgroundColor: scene.bar, paddingBottom: insets.bottom + 16 }]}>
+          {find.privateOnly ? (
+            <Text style={[styles.hint, { color: palette.text }]}>{safety.privateNote}</Text>
+          ) : (
+            <PrimaryButton flat icon="paper-plane" label={t.share} onPress={() => setSendOpen(true)} />
+          )}
+          {!sharingAvailable || find.sharedId ? null : settings.saveLocation && canShare(find) ? (
+            <Pressable
+              onPress={shareToMap}
+              disabled={mapBusy}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: mapBusy, busy: mapBusy }}
+              accessibilityLabel={t.shareToMap}
+              style={({ pressed }) => [styles.pin, pressed && styles.pressed]}
+            >
+              {mapBusy ? (
+                <ActivityIndicator color={scene.tabOn} />
+              ) : (
+                <>
+                  <Ionicons name="earth" size={19} color={scene.tabOn} />
+                  <Text style={[styles.pinText, { color: scene.tabOn }]}>{t.shareToMap}</Text>
+                </>
+              )}
+            </Pressable>
+          ) : (
+            <Text style={[styles.hint, { color: scene.tabOff }]}>
+              {find.aiDetected ? t.shareNeedsLocation : t.shareNeedsAi}
+            </Text>
+          )}
         </View>
       </ScrollView>
 
-      {photoView.width ? (
-        // Off-screen card the friend share captures: KakaoTalk and others drop a share's text, so the message rides in the image.
-        <View
-          ref={shareRef}
-          collapsable={false}
-          pointerEvents="none"
-          style={[styles.shareCard, { width: photoView.width, backgroundColor: palette.surface }]}
-        >
-          <View style={styles.photo}>{photo}</View>
-          {shareNote ? <Text style={[styles.shareNote, { color: palette.text }]}>{shareNote}</Text> : null}
-          <View style={styles.stores}>
-            {(
-              [
-                ['logo-apple', 'App Store'],
-                ['logo-google-playstore', 'Google Play'],
-              ] as const
-            ).map(([icon, label]) => (
-              <View key={label} style={[styles.store, { backgroundColor: palette.text }]}>
-                <Ionicons name={icon} size={17} color={palette.surface} />
-                <Text style={[styles.storeText, { color: palette.surface }]}>{label}</Text>
-              </View>
-            ))}
-          </View>        </View>
-      ) : null}
+      {/* Off-screen card the friend share captures: KakaoTalk and others drop a share's text, so the message rides in the image. */}
+      <View
+        ref={shareRef}
+        collapsable={false}
+        pointerEvents="none"
+        style={[styles.shareCard, { width: photoView.width, backgroundColor: palette.surface }]}
+      >
+        <View style={styles.photo}>
+          {photo}
+          <Image source={require('@/assets/logo.png')} style={styles.watermark} contentFit="contain" accessible={false} />
+        </View>
+        {shareNote ? <Text style={[styles.shareNote, { color: palette.text }]}>{shareNote}</Text> : null}
+        <View style={styles.stores}>
+          {(
+            [
+              ['logo-apple', 'App Store'],
+              ['logo-google-playstore', 'Google Play'],
+            ] as const
+          ).map(([icon, label]) => (
+            <View key={label} style={[styles.store, { backgroundColor: palette.text }]}>
+              <Ionicons name={icon} size={17} color={palette.surface} />
+              <Text style={[styles.storeText, { color: palette.surface }]}>{label}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
 
       <Pressable
         onPress={() => {
-          saveNote();
           goHome();
         }}
         hitSlop={12}
         accessibilityRole="button"
         accessibilityLabel={t.close}
-        style={[styles.back, { top: insets.top + 8 }]}
+        style={[styles.round, { left: 14, top: insets.top + 8, backgroundColor: palette.surface }]}
       >
-        <Ionicons name={CHEVRON_BACK} size={26} color="#fff" />
+        <Ionicons name={CHEVRON_BACK} size={25} color={palette.text} />
       </Pressable>
       {/* A fresh find gets one more pop of clovers on arrival. */}
-      <LuckBurst trigger={fresh ? 1 : 0} />
+      <LuckBurst trigger={fresh&&!find.privateOnly ? 1 : 0} />
       <FoundPopup
-        visible={celebrate}
-        fortune={fortuneFor(find)}
+        visible={celebrate&&!find.privateOnly}
+        find={find}
+        fortune={fortune}
         onClose={() => closeCelebrate(false)}
         onSend={() => closeCelebrate(true)}
       />
       <SendLuckSheet
         photoUri={find.photoUri}
-        cloverUri={find.cloverUri}
-        fortune={fortuneFor(find)}
-        place={{ city: find.city, lat: find.latitude, lng: find.longitude }}
+        fortune={fortune}
         // Finds sent to a stranger before luckSent existed are known by the journeys they started.
         sent={find.luckSent || Object.values(settings.journeyFinds).includes(find.id)}
-        onStrangerSent={(chain) => {
-          bumpCounters({ sentLuck: 1 }).catch(() => {});
-          updateFind(find.id, { luckSent: true }).catch(() => {});
-          // Remember which find started this journey, so its card can show the clover.
-          updateSettings({ journeyFinds: { ...getSettings().journeyFinds, [chain]: find.id } }).catch(() => {});
-        }}
-        visible={sendOpen}
+        findId={find.id} generation={generation}
+        visible={sendOpen&&!find.privateOnly}
         onClose={() => setSendOpen(false)}
         onSend={share}
       />
@@ -413,65 +468,36 @@ const styles = StyleSheet.create({
   shareNote: { fontFamily: FONT.cute, fontSize: 18, lineHeight: 27, paddingHorizontal: 20, paddingTop: 18 },  stores: { flexDirection: 'row', justifyContent: 'center', gap: 10, paddingTop: 16 },
   store: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 7 },
   storeText: { fontFamily: FONT.medium, fontSize: 14 },
-  back: {
+  page: { flexGrow: 1 },
+  scene: { overflow: 'hidden' },
+  lifted: { position: 'absolute', left: 0 },
+  hill: { position: 'absolute', left: 0, bottom: 0 },
+  pot: { position: 'absolute' },
+  round: {
     position: 'absolute',
-    left: 16,
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(0,0,0,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  content: { padding: 20, gap: 14 },
-  freshTitle: { fontSize: 24, fontFamily: FONT.cute, letterSpacing: -0.4 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  date: { fontSize: 17, fontFamily: FONT.cute },
-  aiChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  aiChipText: { fontSize: 13, fontFamily: FONT.cute },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 14,
-    padding: 14,
-  },
-  cardText: { fontFamily: FONT.body, flex: 1, fontSize: 15 },
-  cloverThumb: { width: 40, height: 40, borderRadius: 10 },
-  link: { fontSize: 15, fontFamily: FONT.cute },
-  label: { fontFamily: FONT.medium, fontSize: 14, marginTop: 4 },
-  hint: { fontFamily: FONT.body, fontSize: 13, lineHeight: 18 },
-  fortune: { borderRadius: 18, padding: 16, gap: 6 },
-  fortuneHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  fortuneLabel: { fontSize: 14, fontFamily: FONT.cute },
-  fortuneText: { fontSize: 17, lineHeight: 24, fontFamily: FONT.cute },
-  note: { fontFamily: FONT.body, minHeight: 96,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 14,
-    padding: 14,
-    fontSize: 16,
-    lineHeight: 22,
-    textAlignVertical: 'top',
-  },
-  actions: { flexDirection: 'row', gap: 12, marginTop: 8 },
-  // Each button starts at its label's width and both grow to fill, so a long Send label wraps between words.
-  action: { flexGrow: 1, flexShrink: 1 },
-  // Done is one short word: it keeps its width and only Send wraps.
-  done: { flexGrow: 1, flexShrink: 0 },
-  deleteBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 14,
-  },
-  deleteText: { fontFamily: FONT.medium, fontSize: 15 },
+  pressed: { opacity: 0.6 },
+  // Overlaps the hill by a pixel: on odd widths a hairline showed between them.
+  content: { flexGrow: 1, marginTop: -1, paddingHorizontal: 28, paddingBottom: 16 },
+  fortune: { gap: 4, marginHorizontal: -4, marginBottom: 16 },
+  lead: { fontFamily: FONT.medium, fontSize: 16, lineHeight: 23, textAlign: 'center' },
+  fortuneText: { fontFamily: FONT.cute, fontSize: 30 },
+  meta: { fontFamily: FONT.medium, fontSize: 15, lineHeight: 22, textAlign: 'center', marginTop: 6 },
+  row: { flexDirection: 'row', alignItems: 'center', columnGap: 12, minHeight: 52 },
+  rowText: { flex: 1, fontFamily: FONT.medium, fontSize: 16, lineHeight: 23 },
+  linkBtn: { minHeight: 44, maxWidth: '45%', justifyContent: 'center' },
+  link: { fontSize: 15, fontFamily: FONT.cute, textAlign: 'right' },
+  cloverThumb: { width: 40, height: 40, borderRadius: 14 },
+  noteRow: { alignItems: 'flex-start' },
+  noteIcon: { marginTop: 10 },
+  note: { flex: 1, minHeight: 60, paddingHorizontal: 0, paddingVertical: 8, fontFamily: FONT.medium, fontSize: 16, lineHeight: 25, textAlignVertical: 'top' },
+  actions: { marginTop: -1, paddingHorizontal: 24, gap: 4 },
+  pin: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  pinText: { flexShrink: 1, fontFamily: FONT.cute, fontSize: 16, textAlign: 'center' },
+  hint: { fontFamily: FONT.medium, fontSize: 14, lineHeight: 20, textAlign: 'center', paddingVertical: 10 },
 });

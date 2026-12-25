@@ -4,6 +4,7 @@ import { alignCandidate, grayView } from './pairAlignment';
 import { cloverSquare, iou, mergeBoxes, samePlant, tilePlan, toModelInput, type FractionBox } from './tiles';
 import { loadUpright, verifyCrop, wideScan, type WideCandidate, type WideResult } from './wideScan';
 import { decodeYolo } from './yoloDecode';
+import type { PhotoScope } from './scanLifecycle';
 
 type Photo = Awaited<ReturnType<typeof loadUpright>>;
 type Progress = (step: 'wide' | 'zoom' | 'match', done: number, total: number) => void;
@@ -67,6 +68,7 @@ async function corroborate(base: WideResult, first: Photo, secondPath: string, p
   const model = await loadDetector();
   const zoomed: WideCandidate[] = [];
   for (const [index, window] of windows.entries()) {
+    check(signal);
     progress('zoom', index, windows.length);
     zoomed.push(...await detectWindow(first, window, model, signal));
   }
@@ -82,7 +84,7 @@ async function corroborate(base: WideResult, first: Photo, secondPath: string, p
     check(signal);
     inspected++;
     if (extra.some((prev) => samePlant(b, prev))) continue;
-    if (await verifyCrop(first, b, MIN_VERIFIER)) extra.push(b);
+    if (await verifyCrop(first, b, MIN_VERIFIER, signal)) extra.push(b);
     if (extra.length === MAX_NEW) break;
   }
   const candidates = [...base.candidates];
@@ -92,7 +94,9 @@ async function corroborate(base: WideResult, first: Photo, secondPath: string, p
   if (!targets.length) return { ...base, incomplete };
   check(signal);
   const a = await thumbnail(first);
+  check(signal);
   const second = await loadUpright(secondPath);
+  check(signal);
   if (second.width !== first.width || second.height !== first.height) return { ...base, incomplete: true };
   const b = await thumbnail(second);
   const used: FractionBox[] = [];
@@ -116,7 +120,7 @@ async function corroborate(base: WideResult, first: Photo, secondPath: string, p
     // When the other view cannot disambiguate neighboring plants, withhold the hint.
     if (match.length !== 1) continue;
     if (added) trace?.('detected', [target]);
-    if (!(await verifyCrop(second, match[0], MIN_VERIFIER))) continue;
+    if (!(await verifyCrop(second, match[0], MIN_VERIFIER, signal))) continue;
     used.push(match[0]);
     const paired = { ...target, otherView: match[0] };
     if (index < Math.min(base.candidates.length, MAX_EXISTING)) candidates[index] = paired;
@@ -125,13 +129,13 @@ async function corroborate(base: WideResult, first: Photo, secondPath: string, p
   return { ...base, candidates, incomplete };
 }
 
-export async function pairScan(path: string, secondPath: string, progress: Progress, signal: AbortSignal, trace?: Trace): Promise<WideResult> {
+export async function pairScan(path: string, secondPath: string, progress: Progress, signal: AbortSignal, trace?: Trace, files?: PhotoScope): Promise<WideResult> {
   check(signal);
   const first = await loadUpright(path);
   check(signal);
-  const base = await wideScan(path, (done, total) => progress('wide', done, total), 'standard', signal, first);
-  trace?.('original', base.candidates);
+  const base = await wideScan(path, (done, total) => progress('wide', done, total), 'standard', signal, first, undefined, files);
   check(signal);
+  trace?.('original', base.candidates);
   if (base.incomplete || path === secondPath) return { ...base, incomplete: true };
   try {
     const result = await corroborate(base, first, secondPath, progress, signal, trace);

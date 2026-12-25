@@ -2,8 +2,9 @@
   "ios": {
     "CFBundleDisplayName": "Hello Luck",
     "NSCameraUsageDescription": "Hello Luck menggunakan kamera untuk menemukan keberuntungan di hamparan semanggi. Video hanya dianalisis di perangkatmu.",
-    "NSLocationWhenInUseUsageDescription": "Hello Luck menyimpan lokasi tempat kamu menemukan keberuntungan. Lokasi hanya dipublikasikan jika kamu membagikannya ke Peta Keberuntungan.",
+    "NSLocationWhenInUseUsageDescription": "Hello Luck menggunakan lokasi untuk menyimpan tempat kamu menemukan semanggi. Lokasi tampil di Peta Keberuntungan hanya jika kamu membagikannya sekali atau mengaktifkan berbagi otomatis untuk temuan baru yang sudah diverifikasi.",
     "NSPhotoLibraryUsageDescription": "Hello Luck hanya memakai fotomu saat kamu membagikan kartu keberuntungan ke aplikasi seperti Instagram.",
-    "NSPhotoLibraryAddUsageDescription": "Hello Luck menyimpan kartu keberuntungan atau video perjalananmu ke galeri saat kamu memilih untuk menyimpannya."
+    "NSPhotoLibraryAddUsageDescription": "Hello Luck menyimpan kartu keberuntungan atau video perjalananmu ke galeri saat kamu memilih untuk menyimpannya.",
+    "NSMotionUsageDescription": "Hello Luck menggunakan sensor gerak agar kotak deteksi tetap stabil saat kamu menggerakkan kamera."
   }
 }

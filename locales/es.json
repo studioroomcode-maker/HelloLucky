@@ -2,8 +2,9 @@
   "ios": {
     "CFBundleDisplayName": "Hello Luck",
     "NSCameraUsageDescription": "Hello Luck usa la cámara para encontrar suerte entre los tréboles. El vídeo se analiza solo en tu dispositivo.",
-    "NSLocationWhenInUseUsageDescription": "Hello Luck guarda dónde encontraste la suerte. Solo se hace público si lo compartes en el Mapa de la suerte.",
+    "NSLocationWhenInUseUsageDescription": "Hello Luck usa tu ubicación para guardar dónde encontraste un trébol. Solo se publica en el Mapa de la suerte si eliges compartirla una vez o activas la publicación automática de nuevos hallazgos verificados.",
     "NSPhotoLibraryUsageDescription": "Hello Luck usa tus fotos solo cuando compartes una tarjeta de la suerte en apps como Instagram.",
-    "NSPhotoLibraryAddUsageDescription": "Hello Luck guarda tu tarjeta de la suerte o el vídeo del viaje en tus fotos cuando eliges guardarlos."
+    "NSPhotoLibraryAddUsageDescription": "Hello Luck guarda tu tarjeta de la suerte o el vídeo del viaje en tus fotos cuando eliges guardarlos.",
+    "NSMotionUsageDescription": "Hello Luck usa los sensores de movimiento para estabilizar el recuadro de detección cuando mueves la cámara."
   }
 }

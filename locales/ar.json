@@ -2,7 +2,7 @@
   "ios": {
     "CFBundleDisplayName": "Hello Luck",
     "NSCameraUsageDescription": "يستخدم Hello Luck الكاميرا للعثور على الحظ بين البرسيم. يُحلَّل الفيديو على جهازك فقط.",
-    "NSLocationWhenInUseUsageDescription": "يحفظ Hello Luck المكان الذي وجدت فيه الحظ. لا يُنشر إلا إذا شاركته على خريطة الحظ.",
+    "NSLocationWhenInUseUsageDescription": "يستخدم Hello Luck موقعك لحفظ مكان عثورك على البرسيم. يظهر الموقع على خريطة الحظ العامة فقط إذا اخترت مشاركته مرة واحدة أو فعّلت المشاركة التلقائية للاكتشافات الجديدة التي تم التحقّق منها.",
     "NSPhotoLibraryUsageDescription": "يستخدم Hello Luck صورك فقط عندما تشارك بطاقة حظ في تطبيق مثل Instagram، كي تنتقل البطاقة.",
     "NSPhotoLibraryAddUsageDescription": "يحفظ Hello Luck بطاقة الحظ أو فيديو الرحلة في صورك عندما تختار الحفظ.",
     "NSMotionUsageDescription": "يستخدم Hello Luck مستشعرات الحركة لإبقاء مربع الاكتشاف ثابتًا أثناء تحريك الكاميرا."

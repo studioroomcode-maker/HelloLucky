@@ -6,15 +6,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { usePalette, FONT } from '@/constants/theme';
 import { CHEVRON_BACK, t } from '@/src/i18n';
+import { useTabBack } from '@/src/ui/TabBar';
 
-export function ScreenHeader({ title }: { title: string }) {
+/** The phone's back button, which would otherwise close the app from a screen with nothing behind it. */
+export function useBackHome() {
   const router = useRouter();
-  const palette = usePalette();
-  const insets = useSafeAreaInsets();
-  // Opened straight from a link or notification there is nothing behind the screen: back goes home instead.
-  const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
-
-  // The phone's back button too, which would otherwise close the app from such a screen.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (router.canGoBack()) return false;
@@ -23,18 +19,33 @@ export function ScreenHeader({ title }: { title: string }) {
     });
     return () => sub.remove();
   }, [router]);
+}
 
+/** `tab`: on a tab bar screen, which needs a back button only when it was opened from somewhere other than home. */
+export function ScreenHeader({ title, tab }: { title: string; tab?: boolean }) {
+  const router = useRouter();
+  const palette = usePalette();
+  const insets = useSafeAreaInsets();
+  // Opened straight from a link or notification there is nothing behind the screen: back goes home instead.
+  const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
+
+  const showBack = useTabBack() || !tab;
+  useBackHome();
   return (
     <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-      <Pressable
-        onPress={back}
-        hitSlop={12}
-        accessibilityRole="button"
-        accessibilityLabel={t.close}
-        style={styles.back}
-      >
-        <Ionicons name={CHEVRON_BACK} size={26} color={palette.text} />
-      </Pressable>
+      {showBack ? (
+        <Pressable
+          onPress={back}
+          hitSlop={12}
+          accessibilityRole="button"
+          accessibilityLabel={t.close}
+          style={styles.back}
+        >
+          <Ionicons name={CHEVRON_BACK} size={26} color={palette.text} />
+        </Pressable>
+      ) : (
+        <View style={styles.back} />
+      )}
       <Text style={[styles.title, { color: palette.text }]} accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
         {title}
       </Text>

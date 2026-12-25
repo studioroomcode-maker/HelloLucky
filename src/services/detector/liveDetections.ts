@@ -7,6 +7,7 @@ import {
   type DetectionTrack,
   type DetectionTrackerSnapshot,
   type DetectionTrackerState,
+  type DetectionView,
 } from '../detectionTracker';
 import { decodeYolo, type YoloDecodeConfig } from './yoloDecode';
 
@@ -57,9 +58,10 @@ export function advanceLiveDetectionTracker(
   primaryBoxes: CloverDetectionBox[],
   extraBoxes: CloverDetectionBox[],
   primaryIds?: string[],
+  view?: DetectionView,
 ): LiveDetectionSnapshot {
-  const primary = advanceDetectionTracker(state.primary, primaryBoxes, DETECTOR.tracker, primaryIds);
-  const extra = advanceDetectionTracker(state.extra, extraBoxes, EXTRA_TRACKER);
+  const primary = advanceDetectionTracker(state.primary, primaryBoxes, DETECTOR.tracker, primaryIds, view);
+  const extra = advanceDetectionTracker(state.extra, extraBoxes, EXTRA_TRACKER, undefined, view);
   const visiblePrimary = primary.tracks.filter(
     (track) => track.isStable || (track.streak >= DETECTOR.hint.minStreak && track.confidence >= DETECTOR.hint.minConfidence),
   );

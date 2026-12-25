@@ -14,6 +14,7 @@ export async function verifyPair(
 
 export async function readPairScore(
   readScores: () => Promise<readonly [number, number]>,
+  signal?: AbortSignal,
 ): Promise<number> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -24,6 +25,7 @@ export async function readPairScore(
       // Retry execution errors only. A negative verdict is final.
       return (scores[0] + scores[1]) / 2;
     } catch (error) {
+      if (signal?.aborted) throw error;
       if (attempt === 1) {
         console.warn('detector: verification failed twice', error);
         throw new VerificationError();

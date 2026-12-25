@@ -2,8 +2,9 @@
   "ios": {
     "CFBundleDisplayName": "Hello Luck",
     "NSCameraUsageDescription": "Hello Luck はクローバー畑から幸運を見つけるためにカメラを使います。映像は端末の中だけで分析されます。",
-    "NSLocationWhenInUseUsageDescription": "Hello Luck は幸運を見つけた場所を保存します。幸運マップに共有した場合にのみ公開されます。",
+    "NSLocationWhenInUseUsageDescription": "Hello Luckはクローバーを見つけた場所の保存に位置情報を使います。今回だけの公開を選ぶか、確認済みの新規撮影の自動公開をオンにした場合に、幸運マップに公開されます。",
     "NSPhotoLibraryUsageDescription": "Hello Luck は幸運カードを Instagram などのアプリで共有するときだけ写真を使います。",
-    "NSPhotoLibraryAddUsageDescription": "保存を選ぶと、幸運カードや旅の動画を写真に保存します。"
+    "NSPhotoLibraryAddUsageDescription": "保存を選ぶと、幸運カードや旅の動画を写真に保存します。",
+    "NSMotionUsageDescription": "Hello Luckは、カメラを動かしたときに検出枠がぶれないよう、モーションセンサーを使用します。"
   }
 }

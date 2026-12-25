@@ -325,25 +325,34 @@ function stats(finds: BadgeFind[], counters: BadgeCounters): Stats {
   const perDay = new Map<string, number>();
   dates.forEach((d) => perDay.set(dayKey(d), (perDay.get(dayKey(d)) ?? 0) + 1));
   const located = finds.filter((f) => f.latitude != null && f.longitude != null);
-  let maxKm = 0;
-  let sameSpot = false;
-  let spotDays = 0;
-  // shortcut: O(n²) pair scan, fine for a personal journal (hundreds of finds); bucket by grid if it ever grows to 10k+.
-  for (let i = 0; i < located.length; i++) {
-    for (let j = i + 1; j < located.length; j++) {
-      const a = located[i];
-      const b = located[j];
-      const d = km(a.latitude!, a.longitude!, b.latitude!, b.longitude!);
-      maxKm = Math.max(maxKm, d);
-      if (d < 0.05 && dayKey(new Date(a.createdAt)) !== dayKey(new Date(b.createdAt))) sameSpot = true;
-    }
-    const here = new Set(
-      located
-        .filter((b) => km(located[i].latitude!, located[i].longitude!, b.latitude!, b.longitude!) < 0.05)
-        .map((b) => dayKey(new Date(b.createdAt))),
-    );
-    spotDays = Math.max(spotDays, here.size);
+  // Group identical coordinates without rounding. A point within 50 m contributes its
+  // own days, never the days of a neighbour's neighbours (no transitive merging).
+  const uniqueSpots=new Map<string,{lat:number;lng:number;days:Set<string>}>();
+  for(const f of located){
+    const lat=f.latitude!,lng=f.longitude!,key=lat+','+lng;
+    const spot=uniqueSpots.get(key)??{lat,lng,days:new Set<string>()};
+    spot.days.add(dayKey(new Date(f.createdAt)));
+    uniqueSpots.set(key,spot);
   }
+  const spots=Array.from(uniqueSpots.values());
+  const nearby=spots.map(s=>new Set(s.days));
+  let maxKm=0;
+  let spotDays=0;
+  for(let i=0;i<spots.length;i++){
+    const a=spots[i];
+    for(let j=i+1;j<spots.length;j++){
+      const b=spots[j];
+      const d=km(a.lat,a.lng,b.lat,b.lng);
+      maxKm=Math.max(maxKm,d);
+      if(d<.05) {
+        // The highest repeat-visit badge is 100 days. Bound memory on dense GPS traces.
+        if(nearby[i].size<100)for(const day of b.days)nearby[i].add(day);
+        if(nearby[j].size<100)for(const day of a.days)nearby[j].add(day);
+      }
+    }
+    spotDays=Math.max(spotDays,nearby[i].size);
+  }
+  const sameSpot=spotDays>=2;
   const daysBy = (size: number, part: (d: Date) => number) => {
     const sets = Array.from({ length: size }, () => new Set<string>());
     dates.forEach((d) => sets[part(d)].add(dayKey(d)));

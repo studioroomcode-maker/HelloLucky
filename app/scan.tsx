@@ -1,3 +1,4 @@
+import { safety } from '@/src/i18n/safety';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,7 +15,6 @@ import {
 import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
-import * as FileSystem from 'expo-file-system/legacy';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, useCameraDevice, useCameraFormat, useCameraPermission } from 'react-native-vision-camera';
@@ -23,18 +23,20 @@ import { Gyroscope } from 'expo-sensors';
 import { useSharedValue } from 'react-native-reanimated';
 
 import { CameraColors, FONT } from '@/constants/theme';
-import { pairExperiment } from '@/src/config/experiments';
+import { liveZoomBuildMark, liveZoomExperiment, pairExperiment } from '@/src/config/experiments';
 import { t } from '@/src/i18n';
 import { VIEW_DURATION_MS, ViewSequence, type ViewAnchor } from '@/src/services/detector/bestView';
 import { focalLength, integrate, motionAt, type MotionSample } from '@/src/services/detector/cameraMotion';
 import { advanceDetectionAlerts, initialDetectionAlertState } from '@/src/services/detector/detectionAlerts';
-import { projectToView } from '@/src/services/detector/frameMapping';
+import { projectToView, scanGuide } from '@/src/services/detector/frameMapping';
 import { takePhotoPair } from '@/src/services/detector/pairCapture';
 import { advanceLiveDetectionTracker, createEmptyLiveDetectionSnapshot } from '@/src/services/detector/liveDetections';
-import { confirmShutter } from '@/src/services/detector/shutter';
+import { runStillInference } from '@/src/services/detector/inferenceRuntime';
+import { checkScan, type PhotoScope } from '@/src/services/detector/scanLifecycle';
+import { cameraPhotoHandoffs, temporaryPhotos } from '@/src/services/detector/scanPhotos';
+import { chooseShutterPhoto } from '@/src/services/detector/shutter';
 import { useCloverFrameProcessor, type FrameDetections, type PreviewImage } from '@/src/services/detector/useCloverFrameProcessor';
 import { findInPhoto, recheckVideoFrame } from '@/src/services/detector/wideScan';
-import { VerificationError } from '@/src/services/detector/verification';
 import { saveCapture } from '@/src/services/capture';
 import { PrimaryButton } from '@/src/ui/PrimaryButton';
 import { LuckBurst } from '@/src/ui/LuckBurst';
@@ -42,11 +44,6 @@ import { TrackBox } from '@/src/ui/TrackBox';
 
 // The OS takes the camera away when the app is hidden or another app grabs it; just reopen it.
 const TRANSIENT_CAMERA_ERRORS = new Set(['system/camera-is-restricted', 'device/camera-already-in-use', 'system/max-cameras-in-use']);
-
-function discardExposure(path: string) {
-  const uri = path.startsWith('file://') ? path : `file://${path}`;
-  void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
-}
 
 function useAppActive() {
   const [active, setActive] = useState(AppState.currentState === 'active');
@@ -84,13 +81,13 @@ export default function Scan() {
 }
 
 // Expo Router mounts this for errors thrown while rendering the scan route (no boundary = the app aborts in release).
-export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Promise<void> }) {
+export function ErrorBoundary({ retry }: { error: Error; retry: () => Promise<void> }) {
   const insets = useSafeAreaInsets();
   return (
     <View style={[styles.gate, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
       <View style={styles.gateBody}>
         <Text style={styles.gateTitle}>{t.cameraError}</Text>
-        <Text style={styles.gateText}>{String(error?.message ?? error)}</Text>
+        <Text style={styles.gateText}>{safety.error}</Text>
       </View>
       <PrimaryButton label={t.cameraPermissionButton} onPress={() => void retry()} />
     </View>
@@ -154,9 +151,11 @@ function Scanner() {
   const cameraJob = useRef<AbortController | null>(null);
   const sequence = useRef<ViewSequence<PreviewImage> | null>(null);
   const latest = useRef<ViewAnchor | undefined>(undefined);
+  const [zoomCheck, setZoomCheck] = useState(liveZoomExperiment);
+  const zoomChecking = useRef(liveZoomExperiment);
   const focused = useRef(false);
   const [shutterStatus, setShutterStatus] = useState('');
-  const exposures = useRef<string[]>([]);
+  const taking = useRef(false);
   const [view, setView] = useState({ width: 0, height: 0 });
   const [frame, setFrame] = useState({ width: 0, height: 0 });
   const [tracking, setTracking] = useState(createEmptyLiveDetectionSnapshot);
@@ -168,17 +167,23 @@ function Scanner() {
   const [anchor, setAnchor] = useState({ x: 0, y: 0 });
 
   const onDetections = useCallback((result: FrameDetections) => {
+    // A zoom frame finishing after the switch was turned off would leave a track no later frame can expire.
+    if (result.view === 'zoom' && !zoomChecking.current) return;
     const ids: string[] = [];
-    const next = advanceLiveDetectionTracker(tracker.current, result.boxes, result.extraBoxes, ids);
+    const next = advanceLiveDetectionTracker(tracker.current, result.boxes, result.extraBoxes, ids, liveZoomExperiment ? result.view : undefined);
     tracker.current = next.state;
     const { at, rotation, imageWidth: width, imageHeight: height, details, image } = result;
-    const target = next.primary.stableTracks[0] ?? next.primary.candidateTracks.find((track) => next.shown.includes(track))
-      ?? (next.primary.tracks.length === 1 ? next.primary.tracks[0] : undefined);
-    const index = target ? ids.indexOf(target.id) : -1;
-    const detail = details[index];
-    latest.current = target && detail
-      ? { id: target.id, box: result.boxes[index], detail, at, rotation, width, height }
-      : undefined;
+    // The shutter's recheck compares whole views, so a zoom frame leaves its reference alone.
+    if (result.view === 'wide') {
+      const target = next.primary.stableTracks[0] ?? next.primary.candidateTracks.find((track) => next.shown.includes(track))
+        ?? (next.primary.tracks.length === 1 ? next.primary.tracks[0] : undefined);
+      // -1 also when the target was only seen by the zoom and is being held through this frame.
+      const index = target ? ids.indexOf(target.id) : -1;
+      const detail = details[index];
+      latest.current = target && detail
+        ? { id: target.id, box: result.boxes[index], detail, at, rotation, width, height }
+        : undefined;
+    }
     if (image) {
       sequence.current?.observe({ id: result.id, at, rotation, details, image }, result.boxes, ids, next.primary.tracks, width, height);
     }
@@ -194,19 +199,8 @@ function Scanner() {
     setTracking(next);
   }, []);
 
-  const { frameProcessor, modelState, paused, watchFrom, stillBusy, waitForLastFrame } = useCloverFrameProcessor(onDetections);
-
-  // Keep the temporary exposures while the comparison screen is using them.
-  useEffect(() => {
-    if (isFocused && exposures.current.length) {
-      exposures.current.splice(0).forEach(discardExposure);
-      paused.value = false;
-    }
-  }, [isFocused, paused]);
-  useEffect(() => {
-    const files = exposures.current;
-    return () => files.splice(0).forEach(discardExposure);
-  }, []);
+  const { frameProcessor, modelState, retryModel, paused, watchFrom, waitForLastFrame } =
+    useCloverFrameProcessor(onDetections, isFocused && appActive, cameraKey, zoomCheck);
   useEffect(() => {
     focused.current = isFocused;
     return () => { focused.current = false; };
@@ -215,13 +209,14 @@ function Scanner() {
     if (!isFocused || !appActive) return;
     const job = new AbortController();
     cameraJob.current = job;
+    if (!taking.current) paused.value = false;
     return () => {
       job.abort();
       watchFrom.value = 0;
       sequence.current = null;
       latest.current = undefined;
     };
-  }, [isFocused, appActive, cameraKey, watchFrom]);
+  }, [isFocused, appActive, cameraKey, paused, watchFrom]);
 
   const zoomPresets = useMemo(() => {
     if (!device) return [];
@@ -253,7 +248,7 @@ function Scanner() {
   const { primary, shown } = tracking;
   const locked = primary.stableTracks.length > 0;
   const status = cameraError
-    ? `${t.cameraError}: ${cameraError}`
+    ? t.cameraError
     : modelState === 'loading'
       ? t.scanLoadingModel
       : modelState === 'error'
@@ -264,6 +259,7 @@ function Scanner() {
             ? t.scanCandidate
             : t.scanIdle;
 
+  const bounds=scanGuide(frame.width,frame.height,view.width,view.height);
   const overlay =
     frame.width && view.width
       ? shown.map((track) => ({
@@ -286,70 +282,102 @@ function Scanner() {
     camera.current?.focus({ x: event.nativeEvent.locationX, y: event.nativeEvent.locationY }).catch(() => {});
   };
 
-  const compare = async () => {
+  const toggleZoomCheck = () => {
+    zoomChecking.current = !zoomCheck;
+    setZoomCheck(!zoomCheck);
+    const empty = createEmptyLiveDetectionSnapshot();
+    tracker.current = empty.state;
+    detectionAlerts.current = initialDetectionAlertState;
+    latest.current = undefined;
+    setTracking(empty);
+  };
+
+  const openWide = (files: PhotoScope, path: string, other?: string, compare = false) => {
+    const handoff = cameraPhotoHandoffs.offer({ path, other }, files);
+    try {
+      router.push({ pathname: '/wide', params: { path, other: other ?? '', compare: compare ? '1' : '', capture: handoff.id } });
+    } catch (error) {
+      handoff.cancel();
+      throw error;
+    }
+  };
+
+  const captureWide = async (compare = false) => {
     const cam = camera.current;
     const signal = cameraJob.current?.signal;
-    if (!cam || !signal || signal.aborted || saving || stillBusy.value) return;
+    if (!cam || !signal || signal.aborted || taking.current) return;
+    taking.current = true;
+    const files = temporaryPhotos();
+    let leaving = false;
     setSaving(true);
-    setPairing(true);
+    setPairing(compare);
     paused.value = true;
+    if (!compare) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    const shutter = async () => {
+      const photo = await cam.takePhoto({ flash: 'off', enableShutterSound: false });
+      return { path: files.own(photo.path) };
+    };
     try {
-      const pair = await takePhotoPair(
-        () => cam.takePhoto({ flash: 'off', enableShutterSound: false }),
-        signal,
-        discardExposure,
-      );
-      if (!pair) return;
-      exposures.current.push(pair.path);
-      if (pair.other) exposures.current.push(pair.other);
-      if (signal.aborted) {
-        exposures.current.splice(0).forEach(discardExposure);
-        return;
-      }
-      router.push({ pathname: '/wide', params: { path: pair.path, compare: '1', other: pair.other ?? '' } });
-    } catch (error) {
-      exposures.current.splice(0).forEach(discardExposure);
+      const pair = compare ? await takePhotoPair(shutter, signal, () => {}) : await shutter();
+      if (!pair || signal.aborted) return;
+      openWide(files, pair.path, 'other' in pair && typeof pair.other==='string' ? pair.other : undefined, compare);
+      leaving = true;
+    } catch {
       if (!signal.aborted) Alert.alert(t.cameraError);
-      console.warn('scan: camera pair unavailable', error);
+      console.warn('scan failed');
     } finally {
-      // Keep the shared detector idle during the navigation transition.
-      if (!exposures.current.length) paused.value = false;
+      files.release();
+      taking.current = false;
+      if (!leaving) paused.value = false;
       setPairing(false);
       setSaving(false);
     }
   };
 
-  // Wide scan: one full-resolution photo, analyzed tile by tile on the next screen.
-  const wideCapture = async () => {
-    if (!camera.current || saving || stillBusy.value) return;
-    setSaving(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    try {
-      const photo = await camera.current.takePhoto({ flash: 'off', enableShutterSound: false });
-      router.push({ pathname: '/wide', params: { path: photo.path } });
-    } catch (error) {
-      console.warn('scan: wide capture failed', error);
-      Alert.alert(t.cameraError);
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const capture = async () => {
+    const cam = camera.current;
     const signal = cameraJob.current?.signal;
-    if (!camera.current || !signal || signal.aborted || saving || stillBusy.value) return;
+    if (!cam || !signal || signal.aborted || taking.current) return;
+    taking.current = true;
+    const files = temporaryPhotos();
     setSaving(true);
     setShutterStatus(t.saving);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     let original: string | undefined;
+    let writing=false;
+    const offer=async(failed:boolean)=>{
+      if(!original||signal.aborted||!focused.current)return;
+      const choice=await new Promise<'cancel'|'private'|'inspect'>(resolve=>{
+        const cancel=()=>resolve('cancel');
+        signal.addEventListener('abort',cancel,{once:true});
+        const choose=(value:'cancel'|'private'|'inspect')=>{signal.removeEventListener('abort',cancel);resolve(value);};
+        Alert.alert(failed?t.wideError:t.wideNone,safety.privateNote,[
+          {text:t.cancel,style:'cancel',onPress:()=>choose('cancel')},
+          {text:failed?safety.restartAI:t.wideButton,onPress:()=>choose('inspect')},
+          {text:safety.privateSave,onPress:()=>choose('private')},
+        ],{cancelable:true,onDismiss:()=>choose('cancel')});
+      });
+      if(signal.aborted||!focused.current)return;
+      if(choice==='inspect'){
+        if(failed)retryModel();
+        openWide(files, original);
+      } else if(choice==='private'){
+        writing=true;
+        try {
+          const id=await saveCapture(original,false);
+          if(focused.current)router.replace({pathname:'/find/[id]',params:{id}});
+        } catch {if(focused.current)Alert.alert(t.saveError);}
+      }
+    };
     let leaving = false;
-    let ownsDetector = false;
     try {
       const reference = latest.current;
       const best = frame.width ? primary.stableTracks[0] : undefined;
       // Expose immediately, before asking the user to change the angle.
-      original = (await camera.current.takePhoto({ flash: 'off', enableShutterSound: false })).path;
+      const path = files.own((await cam.takePhoto({ flash: 'off', enableShutterSound: false })).path);
+      original = path;
       if (signal.aborted) return;
+      if(modelState==='error'){await offer(true);return;}
       const live = best && {
         x: best.x / frame.width,
         y: best.y / frame.height,
@@ -364,48 +392,54 @@ function Scanner() {
         await new Promise<void>((resolve) => setTimeout(resolve, VIEW_DURATION_MS));
         if (signal.aborted) return;
       }
-      // Let an in-flight live inference finish before the stills use its interpreter.
-      if (stillBusy.value) throw new VerificationError();
-      stillBusy.value = true;
-      ownsDetector = true;
       paused.value = true;
       setShutterStatus(t.saving);
-      const drained = await waitForLastFrame(signal);
-      watchFrom.value = 0;
-      const selected = drained ? sequence.current?.finish() : undefined;
-      sequence.current = null;
-      const id = await confirmShutter({
-        signal, original, live, selected,
-        checkPhoto: findInPhoto,
-        exportView: async ({ image, rotation }) => {
-          setShutterStatus(t.scanRechecking);
-          const raw = image.unbox();
-          const upright = rotation ? await raw.rotateAsync(rotation, false) : raw;
-          return upright.saveToTemporaryFileAsync('jpg', 95);
-        },
-        recheck: recheckVideoFrame,
-        save: (...args) => {
-          // The remaining work is file I/O and possibly a location permission prompt.
-          stillBusy.value = false;
-          ownsDetector = false;
-          return saveCapture(...args);
-        },
-        discard: discardExposure,
+      const chosen = await runStillInference(signal, async (active) => {
+        const release = files.retain();
+        try {
+          const delivered = await waitForLastFrame(active);
+          checkScan(active);
+          watchFrom.value = 0;
+          const selected = delivered ? sequence.current?.finish() : undefined;
+          sequence.current = null;
+          return await chooseShutterPhoto({
+            signal: active, original: path, live, selected,
+            checkPhoto: (source, box) => findInPhoto(source, box, undefined, active),
+            exportView: async ({ image, rotation }) => {
+              checkScan(active);
+              setShutterStatus(t.scanRechecking);
+              const raw = image.unbox();
+              const upright = rotation ? await raw.rotateAsync(rotation, false) : raw;
+              checkScan(active);
+              return files.own(await upright.saveToTemporaryFileAsync('jpg', 95));
+            },
+            recheck: (source, box) => recheckVideoFrame(source, box, active),
+            discard: () => {},
+          });
+        } finally {
+          release();
+        }
       });
-      // An iOS permission sheet can make the app inactive while a confirmed find is saved.
-      if (!focused.current || (signal.aborted && !id)) return;
-      if (!id) {
-        Alert.alert(t.wideNone);
+      if (!focused.current || signal.aborted) return;
+      if (!chosen) {
+        await offer(false);
         return;
       }
+      writing = true;
+      const id = await saveCapture(chosen.path, true, chosen.box);
+      // A location permission sheet can briefly make the app inactive during an authorized save.
+      if (!focused.current) return;
       router.replace({ pathname: '/find/[id]', params: { id, fresh: '1' } });
       leaving = true;
-    } catch (error) {
-      console.warn('scan: capture failed', error);
-      if (!signal.aborted) Alert.alert(error instanceof VerificationError ? t.wideError : t.saveError);
+    } catch {
+      if (!signal.aborted) {
+        if(!original)Alert.alert(t.cameraError);
+        else if(writing)Alert.alert(t.saveError);
+        else await offer(true);
+      }
     } finally {
-      if (ownsDetector) stillBusy.value = false;
-      if (original) discardExposure(original);
+      taking.current=false;
+      files.release();
       watchFrom.value = 0;
       sequence.current = null;
       if (!leaving) {
@@ -451,7 +485,7 @@ function Scanner() {
           photoQualityBalance="balanced"
           frameProcessor={frameProcessor}
           onError={(error) => {
-            console.warn('scan: camera error', error);
+
             if ((error.code === 'format/invalid-format' || error.code === 'device/pixel-format-not-supported') && !defaultFormat) {
               setDefaultFormat(true);
               setCameraKey((k) => k + 1);
@@ -461,13 +495,22 @@ function Scanner() {
               setTimeout(() => setCameraKey((k) => k + 1), 1000);
               return;
             }
-            setCameraError(error.message);
+            setCameraError(t.cameraError);
           }}
         />
 
         <Pressable style={StyleSheet.absoluteFill} onPress={onTapToFocus} accessible={false} />
 
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          {bounds&&modelState==='ready'&&!saving&&(
+            <View style={[bounds,{position:'absolute'}]} accessible={false}>
+              {([0,1,2,3] as const).map(i=>(
+                <View key={i} style={[{position:'absolute',width:26,height:26,borderColor:'rgba(255,255,255,0.9)'},
+                  i%2?{right:0,borderRightWidth:2}:{left:0,borderLeftWidth:2},
+                  i<2?{top:0,borderTopWidth:2}:{bottom:0,borderBottomWidth:2}]}/>
+              ))}
+            </View>
+          )}
           {overlay.map(({ track, rect, confirmed }) => (
             <TrackBox
               key={track.id}
@@ -500,7 +543,8 @@ function Scanner() {
       </View>
 
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 24 }]} pointerEvents="box-none">
-        <Text style={styles.tip}>{t.scanTip}</Text>
+        {modelState==='error'&&!saving?<PrimaryButton label={safety.restartAI} onPress={retryModel}/>:null}
+        <Text style={styles.tip}>{modelState==='error'?safety.privateSave:!shown.length?safety.center+' · '+t.scanTip:t.scanTip}</Text>
         {zoomPresets.length > 1 ? (
           <View style={styles.zoomRow}>
             {zoomPresets.map((preset) => {
@@ -520,12 +564,25 @@ function Scanner() {
             })}
           </View>
         ) : null}
+        {liveZoomExperiment ? (
+          <View style={styles.zoomRow} testID={liveZoomBuildMark}>
+            <Pressable
+              disabled={saving}
+              onPress={toggleZoomCheck}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: zoomCheck, disabled: saving }}
+              style={[styles.zoomChip, { paddingHorizontal: 12 }, zoomCheck && styles.zoomChipSelected]}
+            >
+              <Text style={[styles.zoomText, zoomCheck && styles.zoomTextSelected]}>{zoomCheck ? '확대 검사 켬' : '확대 검사 끔'}</Text>
+            </Pressable>
+          </View>
+        ) : null}
         <View style={styles.shutterRow}>
           {pairExperiment ? (
             <Pressable
               onPress={() => Alert.alert(t.pairButton + ' β', t.pairGuide, [
                 { text: t.cancel, style: 'cancel' },
-                { text: t.pairButton, onPress: () => void compare() },
+                { text: t.pairButton, onPress: () => void captureWide(true) },
               ])}
               disabled={saving || modelState !== 'ready'}
               accessibilityRole="button"
@@ -535,7 +592,7 @@ function Scanner() {
               <View style={styles.wideIcon}>
                 <Ionicons name="images-outline" size={24} color="#fff" />
               </View>
-              <Text style={styles.wideText} numberOfLines={2}>{t.pairButton}</Text>
+              <Text style={styles.wideText}>{t.pairButton}</Text>
             </Pressable>
           ) : <View style={styles.side} />}
           <Pressable
@@ -548,7 +605,7 @@ function Scanner() {
             {saving ? <ActivityIndicator color="#10210F" /> : <View style={[styles.shutterInner, locked && styles.shutterInnerLocked]} />}
           </Pressable>
           <Pressable
-            onPress={wideCapture}
+            onPress={() => captureWide()}
             disabled={saving || modelState !== 'ready'}
             accessibilityRole="button"
             accessibilityLabel={t.wideButton}
@@ -557,7 +614,7 @@ function Scanner() {
             <View style={styles.wideIcon}>
               <Ionicons name="grid-outline" size={24} color="#fff" />
             </View>
-            <Text style={styles.wideText} numberOfLines={2}>
+            <Text style={styles.wideText}>
               {t.wideButton}
             </Text>
           </Pressable>
@@ -604,14 +661,17 @@ const styles = StyleSheet.create({
   tip: {
     fontFamily: FONT.body,
     color: '#fff',
-    fontSize: 13,
+    fontSize: 15,
+    backgroundColor: CameraColors.scrim,
+    paddingVertical: 5,
+    borderRadius: 10,
     textAlign: 'center',
     paddingHorizontal: 24,
     textShadowColor: 'rgba(0,0,0,0.6)',
     textShadowRadius: 4,
   },
   zoomRow: { flexDirection: 'row', gap: 8, backgroundColor: CameraColors.scrim, borderRadius: 22, padding: 4 },
-  zoomChip: { minWidth: 44, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  zoomChip: { minWidth: 44, minHeight: 44, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   zoomChipSelected: { backgroundColor: 'rgba(255,255,255,0.9)' },
   zoomText: { color: '#fff', fontSize: 14, fontFamily: FONT.cute },
   zoomTextSelected: { color: '#10210F' },
@@ -630,7 +690,7 @@ const styles = StyleSheet.create({
   wideText: {
     fontFamily: FONT.medium,
     color: '#fff',
-    fontSize: 12,
+    fontSize: 14,
     textAlign: 'center',
     textShadowColor: 'rgba(0,0,0,0.6)',
     textShadowRadius: 4,

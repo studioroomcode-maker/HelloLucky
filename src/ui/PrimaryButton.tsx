@@ -10,9 +10,11 @@ type Props = {
   loading?: boolean;
   variant?: 'primary' | 'secondary';
   disabled?: boolean;
+  /** No shadow, for buttons on a card. */
+  flat?: boolean;
 };
 
-export function PrimaryButton({ label, onPress, icon, loading, variant = 'primary', disabled }: Props) {
+export function PrimaryButton({ label, onPress, icon, loading, variant = 'primary', disabled, flat }: Props) {
   const palette = usePalette();
   const primary = variant === 'primary';
   const fg = primary ? palette.onPrimary : palette.primary;
@@ -22,11 +24,12 @@ export function PrimaryButton({ label, onPress, icon, loading, variant = 'primar
       onPress={onPress}
       disabled={loading || disabled}
       accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
+      accessibilityState={{ disabled: !!disabled||!!loading, busy:!!loading }}
       accessibilityLabel={label}
       style={({ pressed }) => [
         styles.btn,
-        { backgroundColor: primary ? palette.primary : palette.surfaceAlt, opacity: disabled ? 0.5 : pressed ? 0.85 : 1 },
+        flat && styles.flat,
+        { backgroundColor: primary ? palette.primary : palette.surfaceAlt, opacity: disabled&&!loading ? 0.65 : 1 },
         pressed && styles.pressed,
       ]}
     >
@@ -58,6 +61,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     elevation: 4,
   },
+  flat: { shadowOpacity: 0, elevation: 0 },
   pressed: { transform: [{ scale: 0.98 }] },
   label: { fontSize: 17, fontFamily: FONT.cute, flexShrink: 1, textAlign: 'center' },
 });

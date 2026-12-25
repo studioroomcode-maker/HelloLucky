@@ -50,9 +50,9 @@ export function flagEmoji(code?: string | null): string {
   return String.fromCodePoint(...[...cc].map((ch) => 0x1f1e6 + ch.charCodeAt(0) - 65));
 }
 
-/** Where "I" am for a letter: the newest find that has a city. Rounded on the server to 0.1°. */
-export function myPlace(finds: readonly { createdAt: string; city?: string; latitude?: number; longitude?: number }[]) {
-  const f = [...finds].filter((x) => x.city).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+/** Local display only. Never infer a location for an outgoing letter. */
+export function myPlace(finds: readonly { createdAt: string; city?: string; privateOnly?: boolean; latitude?: number; longitude?: number }[]) {
+  const f = [...finds].filter((x) => !x.privateOnly && x.city).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   return f ? { city: f.city!, lat: f.latitude, lng: f.longitude } : undefined;
 }
 

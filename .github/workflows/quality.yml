@@ -1,0 +1,25 @@
+name: quality
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_OFFLINE: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.0'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run quality
+      - run: npm install --prefix "$RUNNER_TEMP/isolated-db" --ignore-scripts --no-save @electric-sql/pglite@0.3.14
+      - run: HELLOLUCKY_PGLITE_ENTRY="$RUNNER_TEMP/isolated-db/node_modules/@electric-sql/pglite/dist/index.js" node --test supabase/tests/*.test.mjs

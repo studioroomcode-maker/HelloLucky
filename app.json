@@ -99,7 +99,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Hello Luck saves where you found luck. It is made public only if you share it to the Lucky Map.",
+          "locationWhenInUsePermission": "Save the location with your find. Publishing it to the Lucky Map requires one-time sharing or a separate opt-in for new finds.",
           "locationAlwaysAndWhenInUsePermission": false,
           "locationAlwaysPermission": false,
           "isIosBackgroundLocationEnabled": false,

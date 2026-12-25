@@ -16,6 +16,11 @@ export function specialDay(now: Date): SpecialDay | undefined {
 
 export const dayStamp = (now: Date) => `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
 
+/** The newest find when it is from today: only then may the pot say its fortune as today's luck. Finds are newest first. */
+export function findOfToday<T extends { createdAt: string }>(finds: readonly T[], now: Date): T | undefined {
+  return finds[0] && dayStamp(new Date(finds[0].createdAt)) === dayStamp(now) ? finds[0] : undefined;
+}
+
 /** A find from this calendar day in an earlier year (the most recent such year), if any. */
 export function memoryOfToday<T extends { createdAt: string }>(finds: readonly T[], now: Date): { find: T; years: number } | undefined {
   let best: { find: T; years: number } | undefined;

@@ -2,8 +2,9 @@
   "ios": {
     "CFBundleDisplayName": "Hello Luck",
     "NSCameraUsageDescription": "O Hello Luck usa a câmera para encontrar sorte nos trevos. O vídeo é analisado só no seu aparelho.",
-    "NSLocationWhenInUseUsageDescription": "O Hello Luck salva onde você encontrou a sorte. Só fica público se você compartilhar no Mapa da Sorte.",
+    "NSLocationWhenInUseUsageDescription": "O Hello Luck usa sua localização para salvar onde você encontrou o trevo. O local só aparece no Mapa da Sorte se você compartilhá-lo uma vez ou ativar a publicação automática para novas descobertas verificadas.",
     "NSPhotoLibraryUsageDescription": "O Hello Luck usa suas fotos só quando você compartilha um cartão da sorte em apps como o Instagram.",
-    "NSPhotoLibraryAddUsageDescription": "O Hello Luck salva seu cartão da sorte ou o vídeo da jornada nas suas fotos quando você escolhe salvar."
+    "NSPhotoLibraryAddUsageDescription": "O Hello Luck salva seu cartão da sorte ou o vídeo da jornada nas suas fotos quando você escolhe salvar.",
+    "NSMotionUsageDescription": "O Hello Luck usa os sensores de movimento para manter o quadro de detecção estável quando você move a câmera."
   }
 }

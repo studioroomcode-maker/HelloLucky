@@ -18,19 +18,19 @@ Hello Luck turns four-leaf-clover hunting into a small daily ritual of finding a
 
 ## Positioning
 
-The only clover app whose AI runs fully on the phone (no video leaves the device) and whose social layer is about giving luck away, not followers or feeds: anonymous lucky letters to strangers, photo-free location pins, no accounts.
+On-device AI checks the camera feed. A per-install anonymous account supports preset letters and optional public pins with a close-up.
 
 ## Operating Context
 
 - Outdoors, glare, moving camera; the scan screen must stay legible over grass.
 - First-run onboarding → home (pot, badges, journal grid) → scan → find detail (fortune, note, send luck, pin to map) → Lucky Map, badges, mailbox popups, settings.
-- 14 UI languages (ko, en, ja, zh-Hans, zh-Hant, es, fr, de, pt, it, ru, id, vi, th); text lengths vary a lot (German, Russian, Thai).
+- 16 UI languages (ko, en, ja, zh-Hans, zh-Hant, es, fr, de, pt, it, ru, id, vi, th, ar, sw); text lengths vary a lot (German, Russian, Thai).
 
 ## Capabilities and Constraints
 
-- Expo SDK 54 / React Native 0.81, new architecture, expo-router; react-native-vision-camera + TFLite (YOLOv8n, 960 input); react-native-maps (Google); Supabase (anonymous auth) for map pins and lucky letters; Expo push.
-- Journal stays on device (JSON + photos). Only map pins (coords, city/area name, date) and lucky letters (curated message index, card index, city) reach the server.
-- No free text or photos ever go to strangers. 100 badges (50 hidden), 50 fortune lines, 6 pot stages, 8 luck-card designs.
+- Expo SDK 54 / React Native 0.81, new architecture, expo-router; react-native-vision-camera + TFLite (960 input detector with a separate verifier); react-native-maps (Google); Supabase (anonymous auth) for map pins and lucky letters; Expo push.
+- Records and photos are local. Sharing and backup can export photos and notes. Public pins include precise location, time and available crop. The mailbox uses anonymous account identifiers, relay history, optional push tokens and delivery receipts.
+- Strangers can receive preset messages and the small clover crop. Locations and personal notes are excluded from new letters. 500 badges, 50 fortune lines, 6 pot stages, 8 luck-card designs.
 - Light mode is the default; dark and system modes are user options.
 
 ## Brand Commitments
@@ -43,13 +43,13 @@ The only clover app whose AI runs fully on the phone (no video leaves the device
 
 ## Evidence on Hand
 
-Real assets above; on-device model metrics (valid mAP50 0.934). No testimonials, user counts or press exist; do not invent any.
+Real assets above; legacy offline model metrics (valid mAP50 0.934, not a field success rate). No testimonials, user counts or press exist; do not invent any.
 
 ## Product Principles
 
 1. Outside first: every screen should make going out to look for luck feel easy and worth it.
 2. Luck is for giving: sending luck is as prominent as finding it.
-3. Private by default: nothing personal leaves the phone unless the user explicitly sends or pins it.
+3. Private by default: anonymous mailbox registration is separate from optional map publishing. Users can opt into automatic publication of new confirmed finds.
 4. Small joys over metrics: celebrate finds, badges and letters with charm, never with pressure or streak guilt.
 
 ## Accessibility & Inclusion

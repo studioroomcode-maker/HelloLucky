@@ -1,15 +1,19 @@
+import { CONTACT_EMAIL } from '@/src/privacyText';
+import { safety } from '@/src/i18n/safety';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { diagnosticReport } from '@/src/services/diagnostics';
+import { Share, Linking, ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { FONT, usePalette, type Palette } from '@/constants/theme';
 import { CHEVRON_FORWARD, lang, t } from '@/src/i18n';
 import { nickname, randomNickname } from '@/src/nicknames';
 import { exportBackup, restoreBackup } from '@/src/services/backup';
-import { deleteAllFinds, updateSettings, useFinds, useSettings } from '@/src/services/findsStore';
-import { unshareAll } from '@/src/services/sharing';
+import { journalGeneration, MAP_RULES, useMissingPhotos, deleteAllFinds, updateSettings, useFinds, useSettings } from '@/src/services/findsStore';
+import { watchQueue } from '@/src/services/shareQueue';
+import { pendingShareStatus, retryPendingShares, disableAuto, unshareAll } from '@/src/services/sharing';
 import { PrimaryButton } from '@/src/ui/PrimaryButton';
 import { ScreenHeader } from '@/src/ui/ScreenHeader';
 
@@ -57,6 +61,44 @@ export default function SettingsScreen() {
   const router = useRouter();
   const palette = usePalette();
   const settings = useSettings();
+  const generation=journalGeneration();
+  const [status, setStatus] = useState<{ owner?: string; count: number }>({ count: 0 });
+  const pending = status.count;
+  const [refreshKey, setRefreshKey] = useState(0);
+  useEffect(()=>{
+    let revision = 0;
+    const refresh = () => {
+      const current = ++revision;
+      void pendingShareStatus().then(
+        value => { if (current === revision) setStatus(value); },
+        () => { if (current === revision) setStatus({ count: -1 }); },
+      );
+    };
+    refresh();
+    const stop=watchQueue(refresh);
+    return ()=>{revision++;stop();};
+  },[refreshKey]);
+  const showSync=(done:boolean)=>Alert.alert(done?safety.synced:safety.pending);
+  const fail=()=>Alert.alert(t.saveError,safety.noOwner);
+  const retry = async () => {
+    try {
+      if (status.owner) {
+        const result = await retryPendingShares(status.owner);
+        showSync(result.count === 0);
+      }
+    } catch {
+      fail();
+    } finally {
+      setRefreshKey(key => key + 1);
+    }
+  };
+  const enable=(value:boolean)=>{
+    if(!value){void disableAuto().catch(fail);return;}
+    Alert.alert(t.rulesTitle,t.rulesBody+'\n\n'+safety.autoNote,[
+      {text:t.cancel,style:'cancel'},
+      {text:t.rulesEnable,onPress:()=>void updateSettings({mapRules:MAP_RULES,autoPublish:true}).catch(fail)},
+    ]);
+  };
   const finds = useFinds();
   // The name being picked in the edit sheet; the setting only changes on save.
   const [nickDraft, setNickDraft] = useState<number>();
@@ -69,9 +111,12 @@ export default function SettingsScreen() {
         text: t.delete,
         style: 'destructive',
         onPress: async () => {
-          // Best effort: offline deletes still wipe the device; pins can be removed later from here.
-          await unshareAll(finds).catch((error) => console.warn('settings: unshareAll failed', error));
-          await deleteAllFinds();
+          try {
+            if (generation!==journalGeneration())throw Error('Expired deletion');
+            const done=await unshareAll(finds,true);
+            await deleteAllFinds(finds,generation);
+            if(!done)showSync(false);
+          } catch {fail();}
         },
       },
     ]);
@@ -79,43 +124,35 @@ export default function SettingsScreen() {
 
   const [backingUp, setBackingUp] = useState<'export' | 'import'>();
 
+  const missing = useMissingPhotos();
+  const ask = (title:string,detail:string,action:string,destructive=false) =>
+    new Promise<boolean>(resolve=>Alert.alert(title,detail,[
+      {text:t.cancel,style:'cancel',onPress:()=>resolve(false)},
+      {text:action,style:destructive?'destructive':'default',onPress:()=>resolve(true)},
+    ],{cancelable:true,onDismiss:()=>resolve(false)}));
   const backUp = async () => {
+    if(!await ask(t.backupExport,safety.exportNotice,t.backupExport))return;
     setBackingUp('export');
-    await exportBackup().catch((error) => {
-      console.warn('settings: backup failed', error);
-      Alert.alert(t.shareError);
-    });
-    setBackingUp(undefined);
+    try {await exportBackup();} catch {Alert.alert(t.shareError);} finally {setBackingUp(undefined);}
   };
-
-  const confirmRestore = () => {
-    Alert.alert(t.backupImport, t.backupImportConfirm, [
-      { text: t.cancel, style: 'cancel' },
-      {
-        text: t.backupImport,
-        style: 'destructive',
-        onPress: async () => {
-          setBackingUp('import');
-          try {
-            const result = await restoreBackup();
-            if (result !== 'cancelled') Alert.alert(result === 'restored' ? t.backupRestored : t.backupNoLetters);
-          } catch (error) {
-            console.warn('settings: restore failed', error);
-            Alert.alert(t.backupFailed);
-          }
-          setBackingUp(undefined);
-        },
-      },
-    ]);
+  const confirmRestore = async () => {
+    setBackingUp('import');
+    try {
+      const result=await restoreBackup(async ({count,photos,legacy})=>{
+        if(!await ask(t.backupImport,`${legacy?safety.legacy+'\n':''}${safety.restore}\n📔 ${count}　📷 ${photos}`,t.backupImport,true))return false;
+        return count>0 || await ask(t.backupImport,safety.empty,t.backupImport,true);
+      });
+      if(result==='restored')Alert.alert(t.backupRestored);
+    } catch {Alert.alert(t.backupFailed);} finally {setBackingUp(undefined);}
   };
 
   const confirmRemoveShares = () => {
-    Alert.alert(t.deleteMyShares, t.deleteMySharesConfirm, [
+    Alert.alert(t.deleteMyShares, t.deleteMySharesConfirm+'\n'+safety.autoNote, [
       { text: t.cancel, style: 'cancel' },
       {
         text: t.unshare,
         style: 'destructive',
-        onPress: () => unshareAll(finds).catch(() => Alert.alert(t.shareError)),
+        onPress: () => unshareAll(finds).then(showSync,fail),
       },
     ]);
   };
@@ -124,6 +161,8 @@ export default function SettingsScreen() {
     <View style={styles.flex}>
       <ScreenHeader title={t.settings} />
       <ScrollView contentContainerStyle={styles.content}>
+        {missing.length>0 && <Text style={{color:palette.danger}}>{safety.missing}</Text>}
+        <Text style={{color:palette.text}}>{safety.account}</Text>
         <View style={card}>
           <View style={styles.row}>
             <Ionicons name="location-outline" size={22} color={palette.muted} />
@@ -133,7 +172,7 @@ export default function SettingsScreen() {
             </View>
             <Switch
               value={settings.saveLocation}
-              onValueChange={(value) => updateSettings({ saveLocation: value })}
+              onValueChange={(value) => updateSettings({ saveLocation: value, ...(!value?{autoPublish:false}:{}) }).then(()=>value?undefined:disableAuto()).catch(fail)}
               trackColor={{ true: palette.primary, false: palette.border }}
               thumbColor={palette.surface}
               accessibilityLabel={t.saveLocation}
@@ -174,7 +213,7 @@ export default function SettingsScreen() {
                 <PrimaryButton
                   label={t.nicknameSave}
                   onPress={() => {
-                    if (nickDraft !== undefined) updateSettings({ nickname: nickDraft });
+                    if (nickDraft !== undefined) updateSettings({ nickname: nickDraft }).catch(fail);
                     setNickDraft(undefined);
                   }}
                 />
@@ -195,7 +234,7 @@ export default function SettingsScreen() {
               return (
                 <Pressable
                   key={mode}
-                  onPress={() => updateSettings({ theme: mode })}
+                  onPress={() => updateSettings({ theme: mode }).catch(fail)}
                   accessibilityRole="radio"
                   accessibilityState={{ selected }}
                   style={[styles.segItem, selected && { backgroundColor: palette.surface }]}
@@ -231,17 +270,24 @@ export default function SettingsScreen() {
           />
         </View>
 
-        {finds.length > 0 ? (
-          <View style={card}>
-            {finds.some((find) => find.sharedId) ? (
-              <>
-                <Row palette={palette} icon="earth-outline" label={t.deleteMyShares} onPress={confirmRemoveShares} danger />
-                <View style={[styles.divider, { backgroundColor: palette.border }]} />
-              </>
-            ) : null}
-            <Row palette={palette} icon="trash-outline" label={t.deleteAll} onPress={confirmDeleteAll} danger />
-          </View>
-        ) : null}
+        <View style={card}>
+          <Row palette={palette} icon="earth-outline" label={safety.manage} onPress={()=>router.push('/map')} />
+          <Text style={[styles.rowHint,{color:palette.muted,paddingHorizontal:16}]}>{safety.autoNote}</Text>
+          <Row palette={palette} icon="location-outline" label={safety.auto}
+            right={<Switch accessibilityLabel={safety.auto} disabled={!settings.saveLocation}
+              value={settings.mapRules===MAP_RULES&&!!settings.autoPublish} onValueChange={enable}/>}/>
+          <Row palette={palette} icon="remove-circle-outline" label={t.deleteMyShares} onPress={confirmRemoveShares} danger />
+          {pending!==0&&<>
+            <Text accessibilityRole="alert" style={{color:palette.text,paddingHorizontal:16}}>{pending<0?safety.error:pending+' · '+safety.pending}</Text>
+            <Row palette={palette} icon="refresh" label={safety.retry} onPress={()=>void retry()}/>
+          </>}
+          <Text style={[styles.rowHint,{color:palette.muted,padding:16}]}>{safety.account}</Text>
+          <Row palette={palette} icon="document-text-outline" label={safety.diagnostics}
+            onPress={()=>void Share.share({message:diagnosticReport(Constants.expoConfig?.version??'')}).catch(()=>Alert.alert(t.shareError))}/>
+          <Row palette={palette} icon="mail-outline" label={CONTACT_EMAIL}
+            onPress={()=>void Linking.openURL('mailto:'+CONTACT_EMAIL).catch(()=>Alert.alert(CONTACT_EMAIL))}/>
+          {finds.length>0&&<Row palette={palette} icon="trash-outline" label={t.deleteAll} onPress={confirmDeleteAll} danger />}
+        </View>
 
         <Text style={[styles.version, { color: palette.muted }]}>
           {t.appName} · {t.version} {Constants.expoConfig?.version ?? ''}

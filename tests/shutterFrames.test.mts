@@ -5,7 +5,7 @@ import test from 'node:test';
 // Run the actual processor and decoder. Only React hooks and the native boundaries are stubbed.
 const bridge = 'data:text/javascript,' + encodeURIComponent(`
   export const fixture = {};
-  export const useEffect = () => {};
+  export const useEffect = (effect) => effect();
   export const useMemo = (fn) => fn();
   export const useRef = current => ({current});
   export const useState = initial => [initial ?? fixture.model, () => {}];
@@ -27,11 +27,16 @@ const hooks = registerHooks({
       if (specifier === './model' || !specifier.startsWith('.')) return { url: bridge, shortCircuit: true };
       return next(specifier + '.ts', context);
     }
+    if (context.parentURL?.endsWith('/inferenceRuntime.ts')) {
+      if (!specifier.startsWith('.')) return { url: bridge, shortCircuit: true };
+      return next(specifier + '.ts', context);
+    }
     if (context.parentURL?.endsWith('/liveDetections.ts')) return next(specifier + '.ts', context);
     return next(specifier, context);
   },
 });
 const { useCloverFrameProcessor } = await import('../src/services/detector/useCloverFrameProcessor.ts');
+const { runStillInference } = await import('../src/services/detector/inferenceRuntime.ts');
 hooks.deregister();
 
 test('capture is opt-in per second, waits for the JS callback, owns the pixels and preserves live detections on conversion failure', async () => {
@@ -54,7 +59,7 @@ test('capture is opt-in per second, waits for the JS callback, owns the pixels a
   };
   fixture.deliver = (fn: () => void) => fn();
   const results: any[] = [];
-  const stream = useCloverFrameProcessor((result) => results.push(result));
+  const stream = useCloverFrameProcessor((result) => results.push(result), true, 0);
   const run = stream.frameProcessor as unknown as (frame: object) => void;
   run(frame);
   assert.equal(copies, 0);
@@ -68,21 +73,18 @@ test('capture is opt-in per second, waits for the JS callback, owns the pixels a
   run(frame);
   assert.equal(copies, 1);
   buffer.fill(0);
-  stream.stillBusy.value = true;
-  try {
+  await runStillInference(new AbortController().signal, async (signal) => {
     run(frame);
     assert.equal(copies, 1);
     setTimeout(() => send(), 10);
-    assert.equal(await stream.waitForLastFrame(new AbortController().signal), true);
+    assert.equal(await stream.waitForLastFrame(signal), true);
     assert.equal(results.length, 2);
     assert.equal(new Uint8Array(results[1].image.unbox().buffer)[0], 191);
     assert.equal(results[1].rotation, 90);
     assert.equal(results[1].imageWidth, 1440);
     assert.equal(results[1].imageHeight, 1920);
     assert.deepEqual(results[1].boxes, results[0].boxes);
-  } finally {
-    stream.stillBusy.value = false;
-  }
+  });
   fixture.deliver = (fn: () => void) => fn();
   failCopy = true;
   stream.watchFrom.value = Date.now();

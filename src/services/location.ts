@@ -29,17 +29,17 @@ export async function captureLocation() {
   try {
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') return null;
-    const position =
-      (await withTimeout(Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }), TIMEOUT_MS)) ??
-      (await Location.getLastKnownPositionAsync());
+    const fresh=await withTimeout(Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }), TIMEOUT_MS);
+    const position=fresh??await Location.getLastKnownPositionAsync({maxAge:60000,requiredAccuracy:100});
     if (!position) return null;
     const { latitude, longitude } = position.coords;
     const place = Location.reverseGeocodeAsync({ latitude, longitude })
       .then((results) => ({ place: formatPlace(results[0]), city: cityOf(results[0]) }))
       .catch(() => undefined);
-    return { latitude, longitude, place };
-  } catch (error) {
-    console.warn('location: unavailable', error);
+    const confirmed=!!fresh&&Math.abs(Date.now()-position.timestamp)<30000&&
+      position.coords.accuracy!=null&&position.coords.accuracy<=50;
+    return { latitude, longitude, place, confirmed };
+  } catch {
     return null;
   }
 }

@@ -10,6 +10,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePalette, FONT } from '@/constants/theme';
 import { CHEVRON_BACK, formatDate, t } from '@/src/i18n';
 import { getSettings, updateSettings, useSettings } from '@/src/services/findsStore';
+import { useBackHome } from '@/src/ui/ScreenHeader';
+import { TAB_HILL, TabBar, useTabBack, useTabBarHeight } from '@/src/ui/TabBar';
 import { cloverPhotoUrl, currentUserId, fetchShared, reportFind, sharingAvailable, type SharedFind } from '@/src/services/sharing';
 
 const PIN_GREEN = require('@/assets/map/pin-green.png');
@@ -35,6 +37,9 @@ export default function LuckyMap() {
   const router = useRouter();
   const palette = usePalette();
   const insets = useSafeAreaInsets();
+  const showBack = useTabBack();
+  const tabBar = useTabBarHeight();
+  useBackHome();
   const { hiddenPins, blockedUsers } = useSettings();
   const [initial, setInitial] = useState<Region>();
   const [showUser, setShowUser] = useState(false);
@@ -75,8 +80,7 @@ export default function LuckyMap() {
       try {
         setItems(await fetchShared(regionBounds(region), only === 'mine' ? me : undefined));
         setFailed(false);
-      } catch (error) {
-        console.warn('map: load failed', error);
+      } catch {
         setFailed(true);
       } finally {
         setLoading(false);
@@ -97,7 +101,7 @@ export default function LuckyMap() {
   const openMenu = (item: SharedFind) => {
     const hide = (patch: Parameters<typeof updateSettings>[0]) => {
       setSelected(undefined);
-      updateSettings(patch).catch(() => {});
+      updateSettings(patch).catch(() => Alert.alert(t.saveError));
     };
     Alert.alert(t.mapMore, undefined, [
       ...(cloverPhotoUrl(item)
@@ -129,6 +133,7 @@ export default function LuckyMap() {
     return (
       <View style={[styles.center, { backgroundColor: palette.background }]}>
         <Text style={[styles.message, { color: palette.muted }]}>{t.mapUnavailable}</Text>
+        <TabBar tab="map" />
       </View>
     );
   }
@@ -146,7 +151,7 @@ export default function LuckyMap() {
           onMapReady={() => load(initial)}
           onRegionChangeComplete={onRegionChangeComplete}
           onPress={() => setSelected(undefined)}
-          mapPadding={{ top: insets.top + 112, right: 0, bottom: selected ? 190 : 0, left: 0 }}
+          mapPadding={{ top: insets.top + 112, right: 0, bottom: selected ? 174 + tabBar : tabBar - TAB_HILL, left: 0 }}
         >
           {visible.map((item) => (
             <Marker
@@ -170,15 +175,17 @@ export default function LuckyMap() {
       )}
 
       <View style={[styles.topBar, { top: insets.top + 8 }]} pointerEvents="box-none">
-        <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={t.close}
-          style={[styles.roundBtn, { backgroundColor: palette.surface }]}
-        >
-          <Ionicons name={CHEVRON_BACK} size={24} color={palette.text} />
-        </Pressable>
+        {showBack ? (
+          <Pressable
+            onPress={() => router.back()}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={t.close}
+            style={[styles.roundBtn, { backgroundColor: palette.surface }]}
+          >
+            <Ionicons name={CHEVRON_BACK} size={24} color={palette.text} />
+          </Pressable>
+        ) : null}
         <View style={[styles.titleChip, { backgroundColor: palette.surface }]}>
           <Text style={[styles.title, { color: palette.text }]} accessibilityRole="header">
             {t.mapTitle}
@@ -226,7 +233,7 @@ export default function LuckyMap() {
       </View>
 
       {selected ? (
-        <View style={[styles.card, { backgroundColor: palette.surface, paddingBottom: insets.bottom + 16 }]}>
+        <View style={[styles.card, { backgroundColor: palette.surface, paddingBottom: tabBar + 8 }]}>
           {photo ? (
             <Image
               source={{ uri: photo }}
@@ -268,6 +275,7 @@ export default function LuckyMap() {
           ) : null}
         </View>
       ) : null}
+      <TabBar tab="map" />
     </View>
   );
 }

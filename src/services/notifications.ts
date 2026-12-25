@@ -10,7 +10,7 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 
 import { lang } from '../i18n';
-import { savePushToken } from './sharing';
+import { currentUserId, savePushToken } from './sharing';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -28,10 +28,15 @@ export function useJourneyTaps(ready: boolean) {
   useEffect(() => {
     const chain = response?.notification.request.content.data?.journey;
     // Navigating before the root Stack mounts throws, so wait until the layout renders it.
-    if (!ready || typeof chain !== 'string') return;
+    if (!ready || typeof chain !== 'string'||!/^[a-f0-9-]{36}$/i.test(chain)) return;
     // Handled once: without clearing, the next cold start would reopen the same journey.
-    Notifications.clearLastNotificationResponse();
-    router.push({ pathname: '/journey/[chain]', params: { chain } });
+    let active=true;
+    void currentUserId().then(id=>{
+      if(!active||!id)return;
+      router.push({ pathname:'/journey/[chain]',params:{chain} });
+      Notifications.clearLastNotificationResponse();
+    },()=>{});
+    return ()=>{active=false;};
   }, [ready, response, router]);
 }
 
@@ -43,6 +48,7 @@ export async function notificationsGranted() {
 export async function enableLuckNotifications(): Promise<boolean> {
   try {
     if (!Device.isDevice) return false;
+    const owner=await currentUserId();
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('luck', {
         name: 'Lucky letters',
@@ -54,10 +60,10 @@ export async function enableLuckNotifications(): Promise<boolean> {
     if (!granted) return false;
     const projectId = Constants.expoConfig?.extra?.eas?.projectId;
     const { data } = await Notifications.getExpoPushTokenAsync({ projectId });
+    if(await currentUserId()!==owner)return false;
     await savePushToken(data, lang);
     return true;
-  } catch (error) {
-    console.warn('notifications: registration failed', error);
+  } catch {
     return false;
   }
 }

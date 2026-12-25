@@ -90,6 +90,24 @@ export function cloverSquare(box: FractionBox, width: number, height: number, pa
 }
 
 /**
+ * Where to draw a whole photo (`aspect` = width / height) inside a view so the clover sits in the middle with room
+ * around it. The photo always covers the view, so a clover near an edge ends up off-centre, and one larger than the
+ * widest cover crop is cut by the view.
+ */
+export function coverAround(box: FractionBox, aspect: number, viewWidth: number, viewHeight: number, fill = 0.72, maxZoom = 4) {
+  const cover = Math.max(viewHeight, viewWidth / aspect);
+  const wanted = Math.min((viewWidth * fill) / (box.width * aspect), (viewHeight * fill) / box.height);
+  const height = Math.min(Math.max(wanted, cover), cover * maxZoom);
+  const width = height * aspect;
+  return {
+    left: Math.min(0, Math.max(viewWidth - width, viewWidth / 2 - box.x * width)),
+    top: Math.min(0, Math.max(viewHeight - height, viewHeight / 2 - box.y * height)),
+    width,
+    height,
+  };
+}
+
+/**
  * The detection that is the live lock: the nearest one within 2× the lock's longer side (the hand may move between
  * lock and shutter, but a clover farther off is a different one). Without a lock, the first (most confident).
  */
