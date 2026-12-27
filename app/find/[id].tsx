@@ -32,7 +32,7 @@ import { SHARE_URL } from '@/src/config/links';
 import { copyShareText } from '@/src/shareText';
 import { PrimaryButton } from '@/src/ui/PrimaryButton';
 import { fortuneFor } from '@/src/fortune';
-import { potStage } from '@/src/pot';
+import { POT_SPOT, potSide, potStage } from '@/src/pot';
 import { FoundPopup } from '@/src/ui/FoundPopup';
 import { LuckBurst } from '@/src/ui/LuckBurst';
 import { LuckPot } from '@/src/ui/LuckPot';
@@ -159,6 +159,8 @@ export default function FindDetail() {
   const sceneHeight = Math.round(402 * k);
   const cloverY = frame ? frame.top + frame.height / 2 : photoView.height / 2;
   const lift = Math.min(Math.max(cloverY - sceneHeight * 0.45, 0), Math.max(photoView.height - sceneHeight, 0));
+  const { stage } = potStage(finds.length);
+  const potAt = potSide(frame && { ...frame, top: frame.top - lift }, { width, height: sceneHeight, k }, stage);
 
   // Share the photo (with its watermark) with the message drawn under it, plus an invite line, so friends can find the app.
   const share = async (note: string) => {
@@ -273,16 +275,21 @@ export default function FindDetail() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={[styles.scene, { height: sceneHeight }]}>
-          <View style={[styles.photo, styles.lifted, { top: -lift }]}>{photo}</View>
-          <Svg style={styles.hill} width={width} height={84 * k} viewBox="0 318 390 84" preserveAspectRatio="none">
-            <Path d="M0 392C90 340 190 378 250 358S350 328 390 342V402H0Z" fill={scene.mid} />
-          </Svg>
-          <View style={[styles.pot, { bottom: 22.5 * k, right: -7 * k }]}>
-            <LuckPot stage={potStage(finds.length).stage} size={150 * k} />
+          {/* Placed by the photo's own left and right, which Arabic would otherwise mirror. */}
+          <View style={[StyleSheet.absoluteFill, styles.ltr]}>
+            <View style={[styles.photo, styles.lifted, { top: -lift }]}>{photo}</View>
+            <Svg style={styles.hill} width={width} height={84 * k} viewBox="0 318 390 84" preserveAspectRatio="none">
+              <Path d="M0 392C90 340 190 378 250 358S350 328 390 342V402H0Z" fill={scene.mid} />
+            </Svg>
+            {potAt ? (
+              <View style={[styles.pot, { bottom: POT_SPOT[potAt] * k, [potAt]: POT_SPOT.side * k }]}>
+                <LuckPot stage={stage} size={POT_SPOT.size * k} />
+              </View>
+            ) : null}
+            <Svg style={styles.hill} width={width} height={63 * k} viewBox="0 340 390 63" preserveAspectRatio="none">
+              <Path d="M0 402Q195 314 390 402V403H0Z" fill={palette.surface} />
+            </Svg>
           </View>
-          <Svg style={styles.hill} width={width} height={63 * k} viewBox="0 340 390 63" preserveAspectRatio="none">
-            <Path d="M0 402Q195 314 390 402V403H0Z" fill={palette.surface} />
-          </Svg>
           <Pressable
             onPress={confirmDelete}
             accessibilityRole="button"
@@ -470,6 +477,7 @@ const styles = StyleSheet.create({
   storeText: { fontFamily: FONT.medium, fontSize: 14 },
   page: { flexGrow: 1 },
   scene: { overflow: 'hidden' },
+  ltr: { direction: 'ltr' },
   lifted: { position: 'absolute', left: 0 },
   hill: { position: 'absolute', left: 0, bottom: 0 },
   pot: { position: 'absolute' },

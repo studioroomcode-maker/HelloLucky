@@ -21,5 +21,10 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run quality
-      - run: npm install --prefix "$RUNNER_TEMP/isolated-db" --ignore-scripts --no-save @electric-sql/pglite@0.3.14
-      - run: HELLOLUCKY_PGLITE_ENTRY="$RUNNER_TEMP/isolated-db/node_modules/@electric-sql/pglite/dist/index.js" node --test supabase/tests/*.test.mjs
+      - run: npm install --prefix "$RUNNER_TEMP/isolated-db" --ignore-scripts --no-save --no-audit --no-fund @electric-sql/pglite@0.3.14 @embedded-postgres/linux-x64@19.0.0-beta.20 pg@8.23.1
+      # --ignore-scripts skips the links that initdb and postgres need to load their bundled ICU and libpq.
+      - run: node "$RUNNER_TEMP/isolated-db/node_modules/@embedded-postgres/linux-x64/scripts/hydrate-symlinks.js"
+      - run: |
+          export HELLOLUCKY_PGLITE_ENTRY="$RUNNER_TEMP/isolated-db/node_modules/@electric-sql/pglite/dist/index.js"
+          export HL_QA_PG_MODULES="$RUNNER_TEMP/isolated-db/node_modules"
+          node --test supabase/tests/*.test.mjs

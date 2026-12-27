@@ -132,7 +132,8 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
   scroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
   card: { borderRadius: 32, overflow: 'hidden' },
-  photo: { overflow: 'hidden' },
+  // Photo coordinates: Arabic must not mirror them.
+  photo: { overflow: 'hidden', direction: 'ltr' },
   image: { position: 'absolute' },
   body: { paddingTop: 22, paddingHorizontal: PADDING, paddingBottom: 10 },
   lead: { fontSize: 15, lineHeight: 21, fontFamily: FONT.medium, textAlign: 'center' },

@@ -56,6 +56,6 @@ eas build -p android --profile preview      # 바로 설치 가능한 APK
 
 ## 검증과 배포 준비
 
-앱과 스토어 초안은 1.0.11이고 package.json의 1.0.1은 npm 패키지 버전입니다. 빌드 번호와 출시 여부는 별도로 관리합니다. Node 24.13.0에서 `npm ci`, `npm run quality` 순서로 검사합니다. Android 배포 전에도 `npm run verify:android`를 실행합니다. 배포 명령은 검사에 포함되지 않습니다. iOS 서명 전 검사와 격리 DB 재현 방법은 [.github/workflows/quality.yml](.github/workflows/quality.yml)과 [서버 안내](supabase/README.md)를 참고하세요.
+앱과 스토어 초안은 1.0.12이고 package.json의 1.0.1은 npm 패키지 버전입니다. 빌드 번호와 출시 여부는 별도로 관리합니다. Node 24.13.0에서 `npm ci`, `npm run quality` 순서로 검사합니다. Android 배포 전에도 `npm run verify:android`를 실행합니다. 배포 명령은 검사에 포함되지 않습니다. iOS 서명 전 검사와 격리 DB 재현 방법은 [.github/workflows/quality.yml](.github/workflows/quality.yml)과 [서버 안내](supabase/README.md)를 참고하세요.
 
 기존 회귀 자료 37/39(94.9%)는 특정 데이터의 재현율입니다. 사용자의 풀밭 촬영 성공률은 현장 분리 평가가 필요합니다.

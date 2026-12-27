@@ -312,7 +312,8 @@ export default function WideScan() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#000' },
-  photo: { ...StyleSheet.absoluteFillObject },
+  // Photo coordinates (here and in `zoom`): Arabic must not mirror them.
+  photo: { ...StyleSheet.absoluteFillObject, direction: 'ltr' },
   box: { position: 'absolute', borderWidth: 3, borderRadius: 12, borderColor: CameraColors.lock },
   pairedBox: { borderColor: '#64D5FF', borderStyle: 'dashed' },
   focusBox: { borderColor: '#FFD36A', borderStyle: 'dashed' },
@@ -335,7 +336,7 @@ const styles = StyleSheet.create({
   statusText: { color: '#fff', fontSize: 15, fontFamily: FONT.cute, textAlign: 'center', flexShrink: 1 },
   statusTextFound: { color: '#10210F' },
   bottom: { position: 'absolute', left: 20, right: 20, bottom: 0, alignItems: 'stretch', gap: 12 },
-  zoom: { alignSelf: 'center', borderRadius: 24, overflow: 'hidden', borderWidth: 3, borderColor: '#fff', backgroundColor: '#000' },
+  zoom: { direction: 'ltr', alignSelf: 'center', borderRadius: 24, overflow: 'hidden', borderWidth: 3, borderColor: '#fff', backgroundColor: '#000' },
   hint: {
     fontFamily: FONT.body,
     color: '#fff',

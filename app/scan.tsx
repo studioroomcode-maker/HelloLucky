@@ -501,7 +501,7 @@ function Scanner() {
 
         <Pressable style={StyleSheet.absoluteFill} onPress={onTapToFocus} accessible={false} />
 
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <View pointerEvents="none" style={styles.overlay}>
           {bounds&&modelState==='ready'&&!saving&&(
             <View style={[bounds,{position:'absolute'}]} accessible={false}>
               {([0,1,2,3] as const).map(i=>(
@@ -627,6 +627,8 @@ function Scanner() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#000', justifyContent: 'center' },
   viewfinder: { width: '100%', aspectRatio: 3 / 4, overflow: 'hidden' },
+  // Camera coordinates: Arabic must not mirror them.
+  overlay: { ...StyleSheet.absoluteFillObject, direction: 'ltr' },
   gate: { flex: 1, backgroundColor: '#0D130F', paddingHorizontal: 24 },
   gateBody: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16 },
   gateTitle: { color: '#fff', fontSize: 22, fontFamily: FONT.cute, textAlign: 'center' },

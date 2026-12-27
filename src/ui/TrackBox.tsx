@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 
@@ -83,19 +83,22 @@ export function CornerFrame({ rect }: { rect: Rect }) {
     `M${l + arm},${b} L${l + bend},${b} Q${l},${b} ${l},${b - bend} L${l},${b - arm}`,
   ].join(' ');
   return (
-    <Svg
-      pointerEvents="none"
-      width={width}
-      height={height}
-      style={[styles.box, { left: rect.left - rect.width * pad, top: rect.top - rect.height * pad }]}
-    >
-      <Path d={d} stroke="rgba(0,0,0,0.28)" strokeWidth={stroke + 2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-      <Path d={d} stroke="#fff" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-    </Svg>
+    <View pointerEvents="none" style={styles.photo}>
+      <Svg
+        width={width}
+        height={height}
+        style={[styles.box, { left: rect.left - rect.width * pad, top: rect.top - rect.height * pad }]}
+      >
+        <Path d={d} stroke="rgba(0,0,0,0.28)" strokeWidth={stroke + 2.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        <Path d={d} stroke="#fff" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      </Svg>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  // Photo coordinates: Arabic must not mirror them.
+  photo: { ...StyleSheet.absoluteFillObject, direction: 'ltr' },
   box: { position: 'absolute' },
   corner: { position: 'absolute', width: '26%', height: '26%', opacity: 0.8 },
   topLeft: { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 14 },

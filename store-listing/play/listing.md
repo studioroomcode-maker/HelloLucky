@@ -15,7 +15,7 @@ assets: `icon-512.png`, `feature-graphic-<ko|en>-1024x500.png`, `screenshots/<ko
 ### 앱 이름 (30자)
 **ko**
 ```
-Hello Luck: 네잎클로버 찾기
+Hello Luck: 네잎클로버 찾기 AI 카메라
 ```
 **en**
 ```
@@ -25,27 +25,27 @@ Hello Luck: Four Leaf Clover
 ### 간단한 설명 (80자)
 **ko**
 ```
-풀밭에 카메라를 비추면 AI가 네잎클로버를 찾아줘요. 찾은 행운은 기록하고, 모르는 누군가에게 보내요 🍀
+네잎클로버 찾기 앱. 클로버 밭에 카메라를 비추면 AI가 네잎을 찾아주고, 오늘의 행운 한마디도 전해요
 ```
 **en**
 ```
-Point your camera at clover and on-device AI spots your luck. Pass it on 🍀
+Four leaf clover finder. Point your camera at clover and AI spots the lucky one.
 ```
 
 ### 자세한 설명 (4000자)
 **ko**
 ```
 산책길 풀밭에서 네잎클로버, 찾아본 적 있나요?
-Hello Luck(헬로럭)은 카메라를 클로버 밭에 비추기만 하면 휴대폰 안의 AI가 행운 후보를 실시간으로 표시해 주는 앱이에요.
+Hello Luck(헬로럭)은 AI 카메라로 네잎클로버를 찾는 앱이에요. 토끼풀이 가득한 클로버 밭에 카메라를 비추면 휴대폰 안의 AI가 네잎 후보를 실시간으로 표시해 줘요.
 
-■ 실시간으로 찾기
+■ 네잎클로버 실시간으로 찾기
 • 카메라 화면 위에 행운 후보를 바로 표시해요
 • 손이 흔들려도 위치를 따라가다가, 확실해지면 "찰칵" 알려 줘요
 • 넓게 훑기 — 넓은 풀밭을 한 장 찍으면 구석구석 나눠서 꼼꼼히 살펴봐요
 
 ■ 행운 기록장
-• 찾은 행운을 사진·장소·메모와 함께 저장해요
-• 행운마다 오늘의 한 줄 운세가 함께 와요
+• 찾은 네잎클로버를 사진·장소·메모와 함께 저장해요
+• 네잎을 찾을 때마다 오늘의 한 줄 운세가 함께 와요
 • 모을수록 행운 화분이 씨앗에서 꽃밭까지 자라고, 숨은 배지도 열려요
 
 ■ 행운은 나누는 것
@@ -63,15 +63,15 @@ AI model trained in part on "4 Leaf Clover Detect" by test-ara07 and "Hunting fo
 **en**
 ```
 Ever looked for a four-leaf clover on a walk?
-Hello Luck lets the AI inside your phone point out likely lucky clovers, live, as you sweep your camera over a clover patch.
+Hello Luck is a four leaf clover finder that uses your camera. Sweep it over a clover patch and the AI inside your phone points out likely 4 leaf clovers, live.
 
-■ Find it live
+■ Find four leaf clovers live
 • Candidates are highlighted right on the camera view
 • The box follows along even when your hand shakes, and lets you know once it is sure
-• Wide scan: take one photo of a big patch and it is checked tile by tile
+• Wide scan: take one photo of a big patch and the clover scanner checks it tile by tile
 
 ■ Your lucky journal
-• Save each find with a photo, the place and a note
+• Save each lucky clover you find with a photo, the place and a note
 • Every find comes with a fortune line for the day
 • Your luck pot grows from a seed to a flower field, and hidden badges unlock as you go
 
@@ -91,15 +91,17 @@ AI model trained in part on "4 Leaf Clover Detect" by test-ara07 and "Hunting fo
 ## 5. 버전 출시 노트 (500자)
 **ko**
 ```
-🍀 1.0.11 업데이트
-· 스캔 중 가장 잘 보인 장면을 다시 확인해 네잎클로버를 더 정확히 찾아요
-· 넓게 찍은 사진을 원본 해상도로 더 자세히 찾아볼 수 있어요
-· 인식 안정성을 개선했어요
+🍀 1.0.12 업데이트
+· 홈이 새로워졌어요. 행운 화분이 크게 보이고, 아래 탭 막대로 지도·편지·배지를 바로 열 수 있어요
+· 네잎클로버를 찾으면 오늘의 행운 문구가 크게 나와요
+· 배지 화면이 알록달록해졌어요
+· 기록 저장과 백업이 더 안정적이에요
 ```
 **en**
 ```
-🍀 What's new in 1.0.11
-· Live scan now rechecks the clearest view for more accurate four-leaf clover detection
-· Wide photos can be searched again in more detail at full resolution
-· Detection stability improvements
+🍀 What's new in 1.0.12
+· A new home with your luck pot front and center, and a tab bar for the map, letters and badges
+· Find a four-leaf clover and today's lucky line appears big in a new popup
+· A more colorful badge screen
+· More reliable journal saving and backups
 ```

@@ -410,7 +410,8 @@ const styles = StyleSheet.create({
   stat: { flex: 1, alignItems: 'center', paddingHorizontal: 6 },
   statValue: { fontFamily: FONT.cute, fontSize: 20, lineHeight: 26 },
   statLabel: { fontFamily: FONT.body, fontSize: 11, opacity: 0.75 },
-  map: { width: MAP_W, height: MAP_H, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.6)', overflow: 'hidden' },
+  // Map coordinates: Arabic must not mirror the flying card's corner.
+  map: { direction: 'ltr', width: MAP_W, height: MAP_H, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.6)', overflow: 'hidden' },
   bare: { backgroundColor: 'transparent', borderWidth: 0, shadowOpacity: 0, elevation: 0 },
   rider: { position: 'absolute', fontSize: 20, lineHeight: 24, textAlign: 'center', width: MINI_W },
   // The flying card is positioned by transform from the map's top-left corner.
